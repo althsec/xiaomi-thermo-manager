@@ -230,7 +230,19 @@ MENU = [
 ]
 
 
+def ensure_terminal_app():
+    """Bluetooth only works from Terminal.app (it holds the macOS permission); relaunch there if needed."""
+    import os
+    import subprocess
+    if sys.platform != "darwin" or os.environ.get("TERM_PROGRAM") == "Apple_Terminal":
+        return
+    print("To okno nie ma dostępu do Bluetootha - otwieram menu w Terminal.app...")
+    subprocess.run(["open", "-a", "Terminal", str(HERE / "menu.command")], check=False)
+    sys.exit(0)
+
+
 def main():
+    ensure_terminal_app()
     while True:
         print("\n==== Termometry pvvx ====")
         for k, label, _ in MENU:
