@@ -17,7 +17,12 @@ python3 -m venv .venv && .venv/bin/pip install bleak cryptography requests keyri
 The Xiaomi session (passToken, not the password) is stored in the macOS Keychain.
 Terminal.app needs the Bluetooth permission (System Settings → Privacy → Bluetooth).
 
-## Usage
+## Menu (no Claude needed)
+Double-click `menu.command` in Finder (opens Terminal), or run `.venv/bin/python menu.py` in Terminal:
+list, flash new thermometers, change settings for all/selected, numbers on displays + naming,
+rename, clear numbers, MACs for Home Assistant, Xiaomi QR login.
+
+## Usage (CLI)
 ```bash
 ./thermo list
 ./thermo batch                     # after adding new thermometers in Mi Home

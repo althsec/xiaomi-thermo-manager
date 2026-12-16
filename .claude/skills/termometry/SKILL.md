@@ -11,6 +11,9 @@ directly from Claude aborts with exit 134) and prints the log when done. Run it 
 the Bash tool, timeout up to 600000 ms; `batch` can take ~4 min per thermometer, so run
 it in the background when flashing several.
 
+The user can also do everything alone via the interactive menu: `menu.command`
+(double-click) / `.venv/bin/python menu.py` in Terminal. Point them to it for routine tasks.
+
 ## Commands
 | Command | What it does |
 |---|---|
