@@ -782,10 +782,28 @@ async def custom_cmd(client: BleakClient, data: bytes, want: int | None = None, 
                 pass
 
 
-async def pvvx_targets(timeout: float) -> list[tuple[str, str, int]]:
+def select_devices(mine: dict, only: str | None, skip: str | None) -> dict:
+    """Filter my devices by comma-separated names (case-insensitive substring: 'sypial' matches 'Temp Sypialnia')."""
+    def match(name, spec):
+        return any(p.strip().lower() in name.lower() for p in spec.split(",") if p.strip())
+    out = {}
+    for a, v in mine.items():
+        n = v.get("name", a)
+        if only and not match(n, only):
+            continue
+        if skip and match(n, skip):
+            continue
+        out[a] = v
+    return out
+
+
+async def pvvx_targets(timeout: float, only: str | None = None, skip: str | None = None) -> list[tuple[str, str, int]]:
+    mine = select_devices(my_devices(), only, skip)
+    if not mine:
+        raise SystemExit("no thermometer matches --only/--skip")
+    log(f"targets: {', '.join(v.get('name', a) for a, v in mine.items())}")
     log(f"scanning {timeout:.0f}s...")
     found = await scan(timeout)
-    mine = my_devices()
     t = [(a, plain_name(n), r) for a, (n, r, _m) in found.items() if a in mine]
     missing = [v.get("name", a) for a, v in mine.items() if a not in found]
     if missing:
@@ -853,7 +871,7 @@ async def cmd_config_all(args):
         cfg = await apply_cfg(c, desired_cfg_for(name))
         record({"address": addr, "name": name, "event": "config", "cfg": cfg})
         return f"ok ({cfg['adv_type']}, {cfg['adv_interval_ms']:.0f} ms)"
-    await for_each_pvvx(await pvvx_targets(args.timeout), fn)
+    await for_each_pvvx(await pvvx_targets(args.timeout, args.only, args.skip), fn)
 
 
 def ext_show_packet(number: int, seconds: int, hver: int) -> bytes:
@@ -877,7 +895,7 @@ async def set_ext_show(c: BleakClient, number: int, seconds: int, hver: int) -> 
 
 
 async def cmd_identify(args):
-    targets = await pvvx_targets(args.timeout)
+    targets = await pvvx_targets(args.timeout, args.only, args.skip)
     mapping = {}
     counter = [0]
 
@@ -973,8 +991,11 @@ def main():
     s = sub.add_parser("raw"); s.add_argument("address"); s.add_argument("hex", nargs="+")
     s.add_argument("--wait", type=float, default=3)
     s = sub.add_parser("list"); s.add_argument("--timeout", type=float, default=60)
-    s = sub.add_parser("config-all"); s.add_argument("--timeout", type=float, default=60)
-    s = sub.add_parser("identify"); s.add_argument("--timeout", type=float, default=60)
+    sel = argparse.ArgumentParser(add_help=False)
+    sel.add_argument("--only", help='comma-separated names, e.g. "Sypialnia,Biuro"')
+    sel.add_argument("--skip", help="comma-separated names to leave alone")
+    s = sub.add_parser("config-all", parents=[sel]); s.add_argument("--timeout", type=float, default=60)
+    s = sub.add_parser("identify", parents=[sel]); s.add_argument("--timeout", type=float, default=60)
     s.add_argument("--clear", action="store_true", help="remove the numbers, back to normal display")
     s = sub.add_parser("name"); s.add_argument("assign", nargs="+", help='1="Temp Sypialnia" or "ATC_82C972=Temp Balkon"')
     s.add_argument("--timeout", type=float, default=40)

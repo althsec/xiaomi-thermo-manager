@@ -23,9 +23,13 @@ it in the background when flashing several.
 | `.venv/bin/python xiaomi_cloud.py devices` | BLE devices in Mi Home (tokens masked). No Bluetooth, run directly |
 | `.venv/bin/python xiaomi_cloud.py login` | QR login (user scans with Mi Home). Only when the session has expired |
 
+`config-all` and `identify` accept `--only "Sypialnia,Biuro"` / `--skip "Kuchnia"`
+(comma-separated, case-insensitive substrings of the BLE name).
+
 ## Flows
 - **New thermometers:** user adds them in Mi Home and says so → `./thermo batch` → `./thermo identify` → ask the user which number is which room → `./thermo name ...`. Suggest removing them from Mi Home afterwards.
 - **Change settings for all:** edit `config.json` → `./thermo config-all`.
+- **Change settings for some:** put the values under `per_device` in `config.json` (so they stay applied on later runs), then `./thermo config-all --only "<names>"`. Example: `"per_device": {"Temp Kuchnia": {"adv_interval_ms": 10000}}`.
 - Stock fw 2.1.1_0159 is flashed in two stages automatically (signed original 0159c, then pvvx + signature). Never disconnect right after OTA - the device must drop the link itself.
 
 ## Rules

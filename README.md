@@ -24,7 +24,10 @@ Terminal.app needs the Bluetooth permission (System Settings → Privacy → Blu
 ./thermo identify                  # numbers on displays
 ./thermo name 1="Temp Sypialnia"
 ./thermo config-all
+./thermo config-all --only "Sypialnia,Biuro"    # or --skip "Kuchnia"
 ```
+Per-thermometer settings go to `per_device` in `config.json`, keyed by name:
+`"per_device": {"Temp Kuchnia": {"adv_interval_ms": 10000}}`.
 
 Files: `my_devices.json` – allowlist of own devices (nothing else is ever touched),
 `devices.jsonl` – event log, `logs/` – run logs, `secrets/` – cloud device cache (gitignored).
