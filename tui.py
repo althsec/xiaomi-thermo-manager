@@ -31,15 +31,16 @@ sys.path.insert(0, str(HERE))
 import pvvx_tool as t  # noqa: E402
 
 UI_FILE = HERE / "ui.json"
+COLS = ("sel", "name", "temp", "hum", "batt", "rssi", "hw", "fw", "ver", "mac", "seen")
 
 # ----------------------------------------------------------------------------- i18n
 TR = {
     "en": {
         "title": "pvvx thermometers",
         "col_sel": " ", "col_name": "Name", "col_temp": "Temp", "col_hum": "Humidity", "col_batt": "Battery",
-        "col_rssi": "Signal", "col_mac": "MAC", "col_seen": "Seen",
+        "col_rssi": "Signal", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Version", "col_mac": "MAC", "col_seen": "Seen", "stock": "Xiaomi (stock)",
         "keys": "[b]space[/] select  [b]a[/] all  [b]s[/] settings  [b]i[/] identify+name  [b]n[/] rename  "
-                "[b]c[/] clear digits  [b]f[/] flash new  [b]x[/] Xiaomi login  [b]l[/] PL  [b]q[/] quit",
+                "[b]c[/] clear digits  [b]v[/] versions  [b]f[/] flash new  [b]x[/] Xiaomi login  [b]l[/] PL  [b]q[/] quit",
         "status": "{mine} of my thermometers in range · {stock} stock Xiaomi nearby · selected: {sel}",
         "scan_paused": "Bluetooth busy - live readings paused",
         "never": "-", "ago": "{s}s ago", "not_in_range": "not in range",
@@ -63,9 +64,9 @@ TR = {
     "pl": {
         "title": "Termometry pvvx",
         "col_sel": " ", "col_name": "Nazwa", "col_temp": "Temp.", "col_hum": "Wilgotność", "col_batt": "Bateria",
-        "col_rssi": "Sygnał", "col_mac": "MAC", "col_seen": "Widziany",
+        "col_rssi": "Sygnał", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Wersja", "col_mac": "MAC", "col_seen": "Widziany", "stock": "Xiaomi (fabryczny)",
         "keys": "[b]spacja[/] zaznacz  [b]a[/] wszystkie  [b]s[/] ustawienia  [b]i[/] cyfry+nazwy  [b]n[/] nazwa  "
-                "[b]c[/] wyczyść cyfry  [b]f[/] flash nowych  [b]x[/] logowanie Xiaomi  [b]l[/] EN  [b]q[/] wyjście",
+                "[b]c[/] wyczyść cyfry  [b]v[/] wersje  [b]f[/] flash nowych  [b]x[/] logowanie Xiaomi  [b]l[/] EN  [b]q[/] wyjście",
         "status": "{mine} moich termometrów w zasięgu · {stock} stockowych Xiaomi w pobliżu · zaznaczone: {sel}",
         "scan_paused": "Bluetooth zajęty - odczyty na żywo wstrzymane",
         "never": "-", "ago": "{s}s temu", "not_in_range": "poza zasięgiem",
@@ -273,7 +274,7 @@ class ThermoApp(App):
         Binding("space", "toggle", show=False), Binding("a", "select_all", show=False),
         Binding("s", "settings", show=False), Binding("i", "identify", show=False),
         Binding("n", "rename", show=False), Binding("c", "clear_digits", show=False),
-        Binding("f", "flash", show=False), Binding("x", "login", show=False),
+        Binding("f", "flash", show=False), Binding("v", "versions", show=False), Binding("x", "login", show=False),
         Binding("l", "lang", show=False), Binding("q", "quit", show=False),
     ]
 
@@ -307,6 +308,10 @@ class ThermoApp(App):
             self.set_timer(float(os.environ["THERMO_SMOKE"]), self.smoke_dump)
 
     async def smoke_dump(self) -> None:
+        if os.environ.get("THERMO_SMOKE_VERSIONS"):  # also read HW/SW from all in range
+            async def fn(c, addr, name):
+                return "ok"
+            await self.run_op(t.for_each_pvvx(self.targets(), fn))
         only = os.environ.get("THERMO_SMOKE_CFG")  # also run the settings pipeline on one thermometer
         if only:
             self.selected = {a for a, v in t.my_devices().items() if only.lower() in v.get("name", "").lower()}
@@ -328,10 +333,10 @@ class ThermoApp(App):
         self.title = tr["title"]
         tbl = self.query_one("#table", DataTable)
         tbl.clear(columns=True)
-        for key in ("sel", "name", "temp", "hum", "batt", "rssi", "mac", "seen"):
+        for key in COLS:
             tbl.add_column(tr["col_" + key], key=key)
         for addr, v in t.my_devices().items():
-            tbl.add_row(*["" for _ in range(8)], key=addr)
+            tbl.add_row(*["" for _ in COLS], key=addr)
         self.query_one("#keys", Static).update(Text.from_markup(tr["keys"]))
         self.refresh_rows()
 
@@ -350,7 +355,7 @@ class ThermoApp(App):
         e.update(name=adv.local_name or e.get("name"), rssi=adv.rssi, seen=time.time())
         bt = sd.get(t.u16(0xFCD2))
         if bt:
-            e.update(parse_bthome(bytes(bt)))
+            e.update(parse_bthome(bytes(bt)), bthome=True)
 
     async def start_scanner(self) -> None:
         if os.environ.get("THERMO_NO_BT"):  # UI tests without Bluetooth
@@ -372,12 +377,17 @@ class ThermoApp(App):
         mine = t.my_devices()
         for addr, v in mine.items():
             if addr not in tbl.rows:
-                tbl.add_row(*["" for _ in range(8)], key=addr)
+                tbl.add_row(*["" for _ in COLS], key=addr)
             e = self.live.get(addr, {})
             seen = e.get("seen")
             fresh = seen and now - seen < 120
             dim = "" if fresh else "dim"
             temp = e.get("temp")
+            firmware, ver = v.get("firmware"), v.get("version")
+            if not firmware and e.get("bthome"):  # BTHome adverts come only from pvvx
+                firmware = "pvvx"
+            fw_cell = (Text("pvvx", style="bold green") if firmware == "pvvx"
+                       else Text(tr["stock"], style="bold yellow") if firmware == "xiaomi" else Text("?", style="dim"))
             tcol = "cyan" if temp is not None and temp < 18 else ("red" if temp is not None and temp > 26 else "green")
             cells = {
                 "sel": Text("●" if addr in self.selected else "○", style="bold yellow" if addr in self.selected else "dim"),
@@ -387,11 +397,14 @@ class ThermoApp(App):
                 "batt": Text(f"{e['batt']} %" if e.get("batt") is not None else "-",
                              style=("red" if (e.get("batt") or 100) < 20 else dim)),
                 "rssi": Text(f"{e['rssi']} dBm" if e.get("rssi") is not None else "-", style=dim),
+                "hw": Text(v.get("hw") or "?", style="dim" if not v.get("hw") else ""),
+                "fw": fw_cell,
+                "ver": Text(ver or "?", style="" if ver else "dim"),
                 "mac": Text(v.get("mac", "?"), style="dim"),
                 "seen": Text(tr["ago"].format(s=int(now - seen)) if seen else tr["not_in_range"], style=dim),
             }
             for k, val in cells.items():
-                tbl.update_cell(addr, k, val)
+                tbl.update_cell(addr, k, val, update_width=True)
         in_range = sum(1 for a in mine if (self.live.get(a, {}).get("seen") or 0) > now - 120)
         stock = sum(1 for ts in self.stock.values() if ts > now - 120)
         st = self.tr["status"].format(mine=in_range, stock=stock, sel=len(self.selected) or "-")
@@ -560,6 +573,19 @@ class ThermoApp(App):
             hver = t.decode_cfg(await t.read_cfg(c))["hver"]
             await t.set_ext_show(c, 0, 0, hver)
             return "ok"
+        await self.run_op(t.for_each_pvvx(targets, fn))
+
+    @work(exclusive=True, group="op")
+    async def action_versions(self) -> None:
+        if self.busy:
+            return self.notify(self.tr["busy"])
+        targets = self.targets()
+        if not targets:
+            return
+
+        async def fn(c, addr, name):  # for_each_pvvx already reads and stores HW/SW
+            v = t.my_devices().get(addr, {})
+            return f"{v.get('hw')} · {v.get('firmware')} {v.get('version')}"
         await self.run_op(t.for_each_pvvx(targets, fn))
 
     @work(exclusive=True, group="op")

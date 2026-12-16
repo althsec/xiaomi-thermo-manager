@@ -871,6 +871,17 @@ async def for_each_pvvx(targets, fn):
             results.append((name, "unreachable"))
             continue
         try:
+            try:  # remember hardware/firmware while connected anyway
+                info = await device_info(c)
+                if has_service(c, UUID_CUSTOM_SVC):
+                    firmware = "pvvx"  # DIS says "github.com/pvvx"; the real version is in the config block
+                    version = decode_cfg(await read_cfg(c))["version"]
+                else:
+                    firmware, version = "xiaomi", info["fw"]
+                add_my_device(addr, hw=info["hw"], firmware=firmware, version=version)
+                log(f"  hardware {info['hw']} · firmware {firmware} {version}")
+            except Exception as e:
+                log(f"  version read failed (ignored): {e}")
             if not has_service(c, UUID_CUSTOM_SVC):
                 log("  not pvvx firmware - skipped")
                 results.append((name, "not pvvx"))
