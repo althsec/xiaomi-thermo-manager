@@ -1000,6 +1000,19 @@ async def cmd_raw(args):
         await c.disconnect()
 
 
+async def cmd_macs(args):
+    """Read the MAC of each of my thermometers (pvvx cmd 0x10 with no data = read only)."""
+    async def fn(c, addr, name):
+        r = await custom_cmd(c, b"\x10", want=0x10)
+        if not r or len(r) < 8:
+            return f"no reply ({hx(r or b'')})"
+        raw = r[2:8] if r[1] in (6, 8) else r[1:7]
+        mac = ":".join(f"{b:02X}" for b in reversed(raw))
+        add_my_device(addr, mac=mac)
+        return f"{mac}  (reply {hx(r)})"
+    await for_each_pvvx(await pvvx_targets(args.timeout, args.only, args.skip), fn)
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1018,6 +1031,7 @@ def main():
     sel.add_argument("--only", help='comma-separated names, e.g. "Sypialnia,Biuro"')
     sel.add_argument("--skip", help="comma-separated names to leave alone")
     s = sub.add_parser("config-all", parents=[sel]); s.add_argument("--timeout", type=float, default=60)
+    s = sub.add_parser("macs", parents=[sel]); s.add_argument("--timeout", type=float, default=75)
     s = sub.add_parser("identify", parents=[sel]); s.add_argument("--timeout", type=float, default=60)
     s.add_argument("--clear", action="store_true", help="remove the numbers, back to normal display")
     s = sub.add_parser("name"); s.add_argument("assign", nargs="+", help='1="Temp Sypialnia" or "ATC_82C972=Temp Balkon"')
@@ -1031,7 +1045,7 @@ def main():
     s.add_argument("--show-battery", type=tf); s.add_argument("--encrypted", type=tf)
     s.add_argument("--smiley", type=int)
     args = p.parse_args()
-    asyncio.run({"scan": cmd_scan, "info": cmd_info, "flash": cmd_flash, "config": cmd_config, "batch": cmd_batch, "list": cmd_list, "config-all": cmd_config_all, "identify": cmd_identify, "name": cmd_name, "raw": cmd_raw}[args.cmd](args))
+    asyncio.run({"scan": cmd_scan, "info": cmd_info, "flash": cmd_flash, "config": cmd_config, "batch": cmd_batch, "list": cmd_list, "config-all": cmd_config_all, "identify": cmd_identify, "name": cmd_name, "raw": cmd_raw, "macs": cmd_macs}[args.cmd](args))
 
 
 if __name__ == "__main__":

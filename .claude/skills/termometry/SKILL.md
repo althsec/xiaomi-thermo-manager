@@ -19,6 +19,7 @@ it in the background when flashing several.
 | `./thermo config-all` | Apply `config.json` (+ `per_device` overrides keyed by BLE name) to all my thermometers in range; unchanged ones are skipped |
 | `./thermo identify` | Show 1, 2, 3... on displays until cleared (`identify --clear` or `name`); mapping saved in `logs/identify.json` |
 | `./thermo name 1="Temp Sypialnia" 2="Temp Balkon"` | Set BLE names (max 18 bytes) by identify number or current name; clears the number |
+| `./thermo macs` | Read each thermometer's MAC (read-only cmd 0x10), saved to my_devices.json |
 | `./thermo info <uuid>` | Firmware/hardware + current pvvx config |
 | `.venv/bin/python xiaomi_cloud.py devices` | BLE devices in Mi Home (tokens masked). No Bluetooth, run directly |
 | `.venv/bin/python xiaomi_cloud.py login` | QR login (user scans with Mi Home). Only when the session has expired |
