@@ -58,3 +58,5 @@ Files: `my_devices.json` – allowlist of own devices (nothing else is ever touc
 Credits: protocol ported from [pvvx/ATC_MiThermometer](https://github.com/pvvx/ATC_MiThermometer)
 TelinkMiFlasher; cloud client based on
 [PiotrMachowski/Xiaomi-cloud-tokens-extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor) (MIT).
+
+License: MIT, see [LICENSE](LICENSE). Flashing custom firmware is at your own risk.

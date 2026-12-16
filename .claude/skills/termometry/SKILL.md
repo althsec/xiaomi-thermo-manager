@@ -75,9 +75,9 @@ up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for se
 - **Platforms:** macOS (Terminal.app only), Linux (BlueZ, `bluetooth` group), Windows 10/11 -
   code is prepared (MAC matching, keyring, QR via browser) but only macOS was tested.
   `thermo`, `run.sh`, `*.command` are macOS-only.
-- **GitHub:** `gh` is not installed on this Mac; the user pushes themself
-  (`brew install gh`, `gh auth login`, `gh repo create … --private --source . --push`).
-  Secrets are gitignored.
+- **GitHub:** public repo https://github.com/quuezy/xiaomi-thermo-pvvx (MIT), `gh` is logged in,
+  plain `git push` works. Push only when the user asks. Secrets/device data are gitignored -
+  never commit `my_devices.json`, `secrets/`, `devices.jsonl`, `logs/` or MACs/UUIDs.
 
 ## Rules
 - Only devices in `my_devices.json` are ever connected to; flashing only for MACs in the
