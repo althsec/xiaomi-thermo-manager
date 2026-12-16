@@ -1,44 +1,90 @@
 ---
 name: termometry
-description: Manage the user's Xiaomi LYWSD03MMC thermometers on pvvx firmware - flash new ones (incl. stock fw 2.1.1_0159 via Xiaomi cloud token), push one config to all, show numbers on displays to identify them, rename them. Use when the user mentions new thermometers, termometry, pvvx, flashing, thermometer config/names/interval.
+description: Manage the user's Xiaomi LYWSD03MMC thermometers on pvvx firmware - flash new ones (incl. stock fw 2.1.1_xxxx via Xiaomi cloud token), change settings for all or selected, show numbers on displays to identify them, rename them, read MACs/HW/firmware versions, explain bindkey/PIN/Home Assistant. Use when the user mentions thermometers, termometry, pvvx, LYWSD03MMC, flashing, BTHome, thermometer config/names/interval.
 ---
 
 # Thermometer fleet (pvvx)
 
-Everything goes through `./thermo <command>` in the repo root. It runs `pvvx_tool.py`
-**via Terminal.app** (only Terminal has the macOS Bluetooth permission; running python
-directly from Claude aborts with exit 134) and prints the log when done. Run it with
-the Bash tool, timeout up to 600000 ms; `batch` can take ~4 min per thermometer, so run
-it in the background when flashing several.
+Repo: `~/repositories/xiaomi-thermo-pvvx`. Two ways to do anything here:
 
-The user can also do everything alone in the full-screen app (EN/PL, live readings):
-`menu.command` (double-click) / `.venv/bin/python tui.py` in Terminal.app. Point them to it
-for routine tasks. UI test without Bluetooth: `THERMO_NO_BT=1` + textual `run_test()`.
+1. **The user's own app** (preferred for routine tasks - the goal is that the user does not
+   need Claude): full-screen terminal app, EN/PL, live readings.
+   `menu.command` (double-click in Finder) or `.venv/bin/python tui.py` in **Terminal.app**.
+   When the user asks "how do I…", answer with the app key, not by running things yourself.
+2. **Claude via CLI**: `./thermo <command>` - only when the user asks you to do it, or for
+   something the app cannot do (debugging, bulk scripted changes).
 
-## Commands
+## The app (tui.py) - what to tell the user
+Table of the user's thermometers: name, temp, humidity, battery, signal (live from BTHome
+adverts), Hardware (e.g. B1.4), Firmware (green **pvvx** / yellow **Xiaomi (stock)**),
+Version, MAC (for Home Assistant), last seen. Status line counts stock Xiaomi devices nearby.
+
+| Key | Action |
+|---|---|
+| `space` / `a` | select one / all (no selection = all) |
+| `s` | settings dialog for selected/all: send interval, measure every N, adv format, comfort, smiley, battery on display, °F, encryption → saved to `config.json` (selected → `per_device`) and sent |
+| `i` | show 1,2,3… on displays, dialog asks a name per number, then clears the digits |
+| `n` | rename selected (max 18 bytes) |
+| `c` | clear digits on displays |
+| `v` | read Hardware / Firmware / Version (also refreshed on every connection) |
+| `f` | flash new thermometers (must be in the user's Mi Home first; name prefix asked) |
+| `x` | Xiaomi QR login (user scans QR with Mi Home app) |
+| `l` / `q` | switch EN/PL / quit |
+
+While an operation runs, live readings pause (one Bluetooth user at a time); the log pane shows progress.
+
+## CLI (`./thermo`, for Claude)
+Runs `pvvx_tool.py` **via Terminal.app** (only Terminal has the macOS Bluetooth permission;
+python started from Claude aborts with exit 134) and prints the log when done. Bash timeout
+up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for several.
+
 | Command | What it does |
 |---|---|
 | `./thermo list` | My thermometers in range + stock Xiaomi ones nearby |
-| `./thermo batch` | Flash all stock LYWSD03MMC nearby **that are in the user's Mi Home account** (matched by MAC to cloud tokens), apply config and set the BLE name to "Temp " + Mi Home name (`--keep-name` to skip) |
-| `./thermo config-all` | Apply `config.json` (+ `per_device` overrides keyed by BLE name) to all my thermometers in range; unchanged ones are skipped |
-| `./thermo identify` | Show 1, 2, 3... on displays until cleared (`identify --clear` or `name`); mapping saved in `logs/identify.json` |
-| `./thermo name 1="Temp Sypialnia" 2="Temp Balkon"` | Set BLE names (max 18 bytes) by identify number or current name; clears the number |
-| `./thermo macs` | Read each thermometer's MAC (read-only cmd 0x10), saved to my_devices.json |
+| `./thermo batch [--name-prefix "Temp "] [--keep-name] [--force-hw]` | Flash all stock LYWSD03MMC nearby **that are in the user's Mi Home** (matched by MAC), then config + name from Mi Home |
+| `./thermo config-all` | Apply `config.json` (+ `per_device` overrides keyed by BLE name); unchanged ones skipped |
+| `./thermo identify` / `identify --clear` | Numbers on displays; mapping in `logs/identify.json` |
+| `./thermo name 1="Temp Sypialnia"` | Set BLE name by identify number or current name |
+| `./thermo macs` | Read MACs (cmd `0x10` alone - never send `1000`, that resets the MAC) |
 | `./thermo info <uuid>` | Firmware/hardware + current pvvx config |
-| `.venv/bin/python xiaomi_cloud.py devices` | BLE devices in Mi Home (tokens masked). No Bluetooth, run directly |
-| `.venv/bin/python xiaomi_cloud.py login` | QR login (user scans with Mi Home). Only when the session has expired |
+| `.venv/bin/python xiaomi_cloud.py devices` | Mi Home BLE devices (secrets masked). No Bluetooth, run directly |
+| `.venv/bin/python xiaomi_cloud.py login` | QR login, done by the user |
 
-`config-all` and `identify` accept `--only "Sypialnia,Biuro"` / `--skip "Kuchnia"`
-(comma-separated, case-insensitive substrings of the BLE name).
+`config-all`, `identify`, `macs` accept `--only "Sypialnia,Biuro"` / `--skip "Kuchnia"`.
 
-## Flows
-- **New thermometers:** user adds them in Mi Home and says so → `./thermo batch` → `./thermo identify` → ask the user which number is which room → `./thermo name ...`. Suggest removing them from Mi Home afterwards.
-- **Change settings for all:** edit `config.json` → `./thermo config-all`.
-- **Change settings for some:** put the values under `per_device` in `config.json` (so they stay applied on later runs), then `./thermo config-all --only "<names>"`. Example: `"per_device": {"Temp Kuchnia": {"adv_interval_ms": 10000}}`.
-- Stock fw 2.1.1_0159 is flashed in two stages automatically (signed original 0159c, then pvvx + signature). Never disconnect right after OTA - the device must drop the link itself.
+## Files
+- `config.json` - desired settings for all; `per_device: {"Temp Kuchnia": {...}}` overrides.
+- `my_devices.json` (gitignored) - allowlist: address → name, mac, hw, firmware, version.
+- `secrets/`, keyring service `xiaomi-thermo-pvvx` - Xiaomi passToken (never the password).
+- `logs/last.log` (CLI), `devices.jsonl` (history), `ui.json` (app language).
+
+## Knowledge for answering questions
+- **New thermometers:** add in Mi Home → app `f` (or `./thermo batch`) → `i` to name them →
+  suggest removing them from Mi Home afterwards. Stock 2.1.1_xxxx: cloud login + signed
+  original 0159c, device reboots, then pvvx. Never disconnect right after OTA - the device
+  drops the link itself (~6-10 s). All LYWSD03MMC HW known to pvvx (B1.4/1.5/1.6/1.7/1.9/2.0,
+  B1.1-2025) use `ATC_v59.bin`; unknown HW refused unless `--force-hw`.
+- **Home Assistant:** BTHome v2 adverts are picked up passively by the BTHome integration;
+  `MAC` column identifies them. HA never connects to the thermometers.
+- **Bindkey (encryption):** encrypts the adverts only (neighbours can't read/spoof readings).
+  NOT a connection lock. HA then needs each device's key; the app's live readings show "-".
+  The tool does not yet read/display the key - warn before anyone enables "encrypted".
+- **PIN:** pvvx cmd `0x70` + uint32 LE, 6 digits, `000000` disables. Blocks connecting without
+  the code (OS pairing dialog asks for it - user types it). Forgotten PIN = only a hardware
+  (UART) flasher recovers it. Not implemented in the tool yet; not tested on macOS.
+- **Platforms:** macOS (Terminal.app only), Linux (BlueZ, `bluetooth` group), Windows 10/11 -
+  code is prepared (MAC matching, keyring, QR via browser) but only macOS was tested.
+  `thermo`, `run.sh`, `*.command` are macOS-only.
+- **GitHub:** `gh` is not installed on this Mac; the user pushes themself
+  (`brew install gh`, `gh auth login`, `gh repo create … --private --source . --push`).
+  Secrets are gitignored.
 
 ## Rules
-- Only devices in `my_devices.json` are ever connected to; `batch` only flashes devices whose MAC is in the user's Mi Home. Never connect to or flash anything else (neighbours' devices are in range).
-- Never print Mi tokens/bindkeys or the Xiaomi session; never enter the user's Xiaomi password - login is QR only, done by the user.
-- If cloud says "session expired", ask the user to run the QR login (start it, it opens the QR on screen).
-- Devices with 5 s advertising may need a 60-75 s scan to show up; if one is "not in range", retry before concluding.
+- Only devices in `my_devices.json` are ever connected to; flashing only for MACs in the
+  user's Mi Home. Never connect to or flash anything else (neighbours' devices are in range).
+- Never print Mi tokens/bindkeys/PINs or the Xiaomi session; never enter the user's Xiaomi
+  password - login is QR only, done by the user.
+- "Session expired" from the cloud → user runs the QR login (app `x`).
+- 5 s advertising: a device may need a 60-75 s scan to show up; retry before "not in range".
+- UI test without Bluetooth: `THERMO_NO_BT=1` + textual `run_test()`;
+  live self-test in Terminal: `THERMO_SMOKE=<s>` (dumps `logs/tui_smoke.json`).
