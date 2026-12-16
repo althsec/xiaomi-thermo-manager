@@ -1,0 +1,12 @@
+{
+  "_comment": "Desired pvvx config for all thermometers (taken from 'Temp Biuro'). Fields left out / null are not touched. per_device keys = device BLE name.",
+  "adv_type": "bthome2",
+  "adv_interval_ms": 5000,
+  "measure_interval": 6,
+  "comfort": false,
+  "show_battery": false,
+  "fahrenheit": false,
+  "smiley": 0,
+  "encrypted": false,
+  "per_device": {}
+}

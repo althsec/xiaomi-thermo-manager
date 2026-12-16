@@ -1,0 +1,8 @@
+.venv/
+logs/
+secrets/
+devices.jsonl
+__pycache__/
+my_devices.json
+firmware/*.bin
+.DS_Store

@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Run a pvvx_tool.py command through Terminal.app (the app that holds the macOS Bluetooth
+# permission), wait for it to finish and print its log. Usage: ./thermo <command> [args...]
+# Example: ./thermo batch    ./thermo identify    ./thermo name 1="Temp Sypialnia"
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$DIR/logs"
+CMDFILE="$(mktemp -t thermo).command"
+{
+  echo '#!/bin/zsh'
+  printf '%q ' "$DIR/run.sh" "$@"
+  echo
+  echo 'exit'
+} > "$CMDFILE"
+chmod +x "$CMDFILE"
+rm -f "$DIR/logs/last.log"
+open -a Terminal "$CMDFILE"
+# wait up to 30 min for the run to finish
+for i in {1..1800}; do
+  sleep 1
+  grep -q '^EXIT=' "$DIR/logs/last.log" 2>/dev/null && break
+done
+cat "$DIR/logs/last.log"
+rm -f "$CMDFILE"
