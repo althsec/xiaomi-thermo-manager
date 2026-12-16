@@ -668,6 +668,19 @@ def norm_mac(m: str | None) -> str:
     return (m or "").upper().replace("-", ":")
 
 
+def ble_name_from_cloud(cloud_name: str | None, prefix: str) -> str | None:
+    """Mi Home name 'łazienka' -> 'Temp Łazienka' (max 18 UTF-8 bytes)."""
+    if not cloud_name:
+        return None
+    n = cloud_name.strip()
+    n = n[:1].upper() + n[1:]
+    if prefix and not n.lower().startswith(prefix.strip().lower()):
+        n = prefix + n
+    while len(n.encode()) > 18:
+        n = n[:-1]
+    return n
+
+
 async def cmd_batch(args):
     """Find all stock Xiaomi thermometers nearby, match them to cloud tokens, flash + configure."""
     cloud = []
@@ -693,28 +706,36 @@ async def cmd_batch(args):
         log(f"=== {addr} mac={mac} rssi={rssi} cloud: {cd['name']}")
         try:
             res = await flash_one(addr, args.firmware, cd["token"] if cd else None, norm_mac(mac) or None)
-            results.append((addr, mac, res, None))
+            results.append((addr, mac, res, None, cd.get("name")))
             add_my_device(addr, mac=norm_mac(mac), name=f"ATC_{norm_mac(mac).replace(':', '')[-6:]}")
         except Exception as e:
             log(f"  FAILED: {e}")
-            results.append((addr, mac, "failed", str(e)))
+            results.append((addr, mac, "failed", str(e), cd.get("name")))
 
     flashed = [r for r in results if r[2] == "flashed"]
     if flashed:
         log("waiting 20s for devices to reboot into pvvx...")
         await asyncio.sleep(20)
-    desired = load_desired_cfg()
-    for addr, mac, res, _ in results:
+    for addr, mac, res, _, cloud_name in results:
         if res not in ("flashed", "already_custom"):
             continue
+        new_name = ble_name_from_cloud(cloud_name, args.name_prefix) if not args.keep_name else None
         for attempt in range(4):
             try:
                 c = await connect(addr)
                 try:
                     if not has_service(c, UUID_CUSTOM_SVC):
                         raise RuntimeError("pvvx service not visible yet")
-                    cfg = await apply_cfg(c, desired)
+                    cfg = await apply_cfg(c, desired_cfg_for(new_name or ""))
                     record({"address": addr, "mac": mac, "event": "config", "cfg": cfg})
+                    if new_name:
+                        await custom_cmd(c, b"\x01" + new_name.encode())
+                        got = await custom_cmd(c, b"\x01", want=0x01)
+                        got_s = got[1:].decode(errors="replace") if got else "?"
+                        log(f"  name: {got_s}")
+                        if got_s == new_name:
+                            add_my_device(addr, name=new_name)
+                            record({"address": addr, "mac": mac, "event": "name", "name": new_name})
                 finally:
                     await c.disconnect()
                 break
@@ -722,8 +743,8 @@ async def cmd_batch(args):
                 log(f"  config {addr} attempt {attempt+1} failed: {type(e).__name__} {e}")
                 await asyncio.sleep(15)
     log("=== summary")
-    for addr, mac, res, err in results:
-        log(f"  {mac or addr}: {res}{' - ' + err if err else ''}")
+    for addr, mac, res, err, cloud_name in results:
+        log(f"  {mac or addr} ({cloud_name}): {res}{' - ' + err if err else ''}")
     if not results:
         log("  nothing to do")
 
@@ -987,6 +1008,8 @@ def main():
     s = sub.add_parser("flash"); s.add_argument("address"); s.add_argument("--firmware", default=str(DEFAULT_FW))
     s.add_argument("--token", help="Mi token (24 hex) from Xiaomi cloud, needed for stock fw 2.1.1_0159")
     s = sub.add_parser("batch"); s.add_argument("--timeout", type=float, default=60)
+    s.add_argument("--name-prefix", default="Temp ", help="BLE name = prefix + Mi Home name")
+    s.add_argument("--keep-name", action="store_true", help="do not rename to the Mi Home name")
     s.add_argument("--firmware", default=str(DEFAULT_FW))
     s = sub.add_parser("raw"); s.add_argument("address"); s.add_argument("hex", nargs="+")
     s.add_argument("--wait", type=float, default=3)

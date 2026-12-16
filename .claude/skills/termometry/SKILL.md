@@ -15,7 +15,7 @@ it in the background when flashing several.
 | Command | What it does |
 |---|---|
 | `./thermo list` | My thermometers in range + stock Xiaomi ones nearby |
-| `./thermo batch` | Flash all stock LYWSD03MMC nearby **that are in the user's Mi Home account** (matched by MAC to cloud tokens), then apply config |
+| `./thermo batch` | Flash all stock LYWSD03MMC nearby **that are in the user's Mi Home account** (matched by MAC to cloud tokens), apply config and set the BLE name to "Temp " + Mi Home name (`--keep-name` to skip) |
 | `./thermo config-all` | Apply `config.json` (+ `per_device` overrides keyed by BLE name) to all my thermometers in range; unchanged ones are skipped |
 | `./thermo identify` | Show 1, 2, 3... on displays until cleared (`identify --clear` or `name`); mapping saved in `logs/identify.json` |
 | `./thermo name 1="Temp Sypialnia" 2="Temp Balkon"` | Set BLE names (max 18 bytes) by identify number or current name; clears the number |
