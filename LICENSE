@@ -19,9 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-xiaomi_cloud.py is based on PiotrMachowski/Xiaomi-cloud-tokens-extractor,
-Copyright (c) Piotr Machowski, MIT License.
-Firmware files are not included; firmware/download.sh fetches them from
-pvvx/ATC_MiThermometer, under that project's own terms.
