@@ -1,0 +1,5 @@
+bleak>=1.0
+cryptography
+requests
+keyring
+textual>=1.0

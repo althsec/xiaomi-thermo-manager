@@ -10,17 +10,35 @@ from a Mac, for a whole batch at once:
 
 ## Setup
 ```bash
-python3 -m venv .venv && .venv/bin/pip install bleak cryptography requests keyring
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./firmware/download.sh                  # pvvx + signed original firmware (from pvvx repo)
 .venv/bin/python xiaomi_cloud.py login   # once: scan the QR with the Mi Home app
 ```
-The Xiaomi session (passToken, not the password) is stored in the macOS Keychain.
-Terminal.app needs the Bluetooth permission (System Settings → Privacy → Bluetooth).
+The Xiaomi session (passToken, not the password) is stored in the OS keyring
+(macOS Keychain / Windows Credential Manager / Linux Secret Service).
 
-## Menu (no Claude needed)
-Double-click `menu.command` in Finder (opens Terminal), or run `.venv/bin/python menu.py` in Terminal:
-list, flash new thermometers, change settings for all/selected, numbers on displays + naming,
-rename, clear numbers, MACs for Home Assistant, Xiaomi QR login.
+## App (EN/PL, no Claude needed)
+```bash
+.venv/bin/python tui.py        # macOS: double-click menu.command (runs in Terminal.app)
+```
+Live table of your thermometers (temperature, humidity, battery, signal from BTHome adverts),
+`space` select, `a` all, `s` settings for selected/all, `i` digits on displays + naming,
+`n` rename, `c` clear digits, `f` flash new ones, `x` Xiaomi QR login, `l` EN/PL, `q` quit.
+
+### Platforms
+- **macOS** – Bluetooth works only from Terminal.app (it holds the permission); `tui.py`
+  relaunches itself there. Device addresses are CoreBluetooth UUIDs, MACs are read from the devices.
+- **Linux** – BlueZ; run as a user in the `bluetooth` group. Addresses are real MACs.
+  The keyring needs a Secret Service (GNOME Keyring/KWallet) or e.g. `keyrings.alt`.
+- **Windows 10/11** – `py -m venv .venv`, `.venv\Scripts\pip install -r requirements.txt`,
+  `.venv\Scripts\python tui.py`. The `thermo`/`run.sh`/`*.command` helpers are macOS-only.
+- `my_devices.json` is per machine (macOS UUIDs vs MACs); devices are matched by MAC too.
+
+### Hardware / firmware
+All LYWSD03MMC revisions known to pvvx (B1.4, B1.5, B1.6, B1.7, B1.9, B2.0, B1.1-2025) get the same
+`ATC_v59.bin`. Stock fw **2.1.1_xxxx** (incl. 0159) goes through cloud login → signed original
+0159c → pvvx (on B1.5/B1.6 the screen may stay blank between the stages). Older stock fw uses local
+activation. Unknown HW revisions are refused unless `batch --force-hw`.
 
 ## Usage (CLI)
 ```bash

@@ -11,8 +11,9 @@ directly from Claude aborts with exit 134) and prints the log when done. Run it 
 the Bash tool, timeout up to 600000 ms; `batch` can take ~4 min per thermometer, so run
 it in the background when flashing several.
 
-The user can also do everything alone via the interactive menu: `menu.command`
-(double-click) / `.venv/bin/python menu.py` in Terminal. Point them to it for routine tasks.
+The user can also do everything alone in the full-screen app (EN/PL, live readings):
+`menu.command` (double-click) / `.venv/bin/python tui.py` in Terminal.app. Point them to it
+for routine tasks. UI test without Bluetooth: `THERMO_NO_BT=1` + textual `run_test()`.
 
 ## Commands
 | Command | What it does |

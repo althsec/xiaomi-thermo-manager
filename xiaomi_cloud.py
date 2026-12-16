@@ -97,6 +97,9 @@ class XiaomiCloud:
         print(f"QR: {qr_path}\nalbo otwórz na telefonie: {d['loginUrl']}", flush=True)
         if sys.platform == "darwin":
             subprocess.run(["open", str(qr_path)], check=False)
+        else:
+            import webbrowser
+            webbrowser.open(qr_path.as_uri())
         t0 = time.time()
         while True:
             try:

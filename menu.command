@@ -1,4 +1,4 @@
 #!/bin/zsh
-# Double-click in Finder to open the thermometer menu in Terminal.
+# Double-click in Finder to open the thermometer app in Terminal (Bluetooth permission).
 cd "$(dirname "$0")"
-.venv/bin/python menu.py
+.venv/bin/python tui.py

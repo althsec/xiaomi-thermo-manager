@@ -570,6 +570,9 @@ async def cmd_info(args):
 
 
 ORIG_0159C = HERE / "firmware" / "Original_OTA_Xiaomi_LYWSD03MMC_v2.1.1_0159c.bin"
+# LYWSD03MMC hardware revisions known to pvvx TelinkMiFlasher (all use ATC_vNN.bin)
+KNOWN_LYWSD03_HW = {"B1.4", "0000", "B1.5", "B1.6", "B1.9", "B1.7", "B2.0", "B1.1"}
+FORCE_UNKNOWN_HW = False
 
 
 def stage1_done(mac: str | None, address: str) -> bool:
@@ -596,7 +599,17 @@ async def flash_one(address: str, fw_path: str, token: str | None, mac: str | No
             return "already_custom"
         if not info["ota"]:
             raise RuntimeError("no Telink OTA service on this device")
-        is0159 = (info["fw"] or "").startswith("2.1.1_0159")
+        hw = (info["hw"] or "")[:4]
+        if info["name"] == "LYWSD03MMC" or (info["name"] or "").startswith("LYWSD03MMC"):
+            if hw not in KNOWN_LYWSD03_HW:
+                msg = f"unknown hardware revision '{info['hw']}'"
+                if not FORCE_UNKNOWN_HW:
+                    raise RuntimeError(msg + " - not flashing (use --force-hw if you know what you are doing)")
+                log(f"  WARNING: {msg}, continuing (--force-hw)")
+            if hw in ("B1.5", "B1.6", "B1.1"):
+                log(f"  note: HW {hw} - the screen may stay blank after stage 1 until pvvx is on")
+        # every stock 2.1.1_xxxx needs cloud login + signed OTA; pvvx recommends going through 0159c first
+        is0159 = (info["fw"] or "").startswith("2.1.1_")
         if is0159:
             # Needs Mi Home pairing + cloud token, then login and OTA with signature appended
             if not token:
@@ -683,6 +696,8 @@ def ble_name_from_cloud(cloud_name: str | None, prefix: str) -> str | None:
 
 async def cmd_batch(args):
     """Find all stock Xiaomi thermometers nearby, match them to cloud tokens, flash + configure."""
+    global FORCE_UNKNOWN_HW
+    FORCE_UNKNOWN_HW = bool(getattr(args, "force_hw", False))
     cloud = []
     try:
         sys.path.insert(0, str(HERE))
@@ -699,6 +714,8 @@ async def cmd_batch(args):
     log(f"stock thermometers nearby: {len(stock)}")
     results = []
     for addr, (name, rssi, mac) in sorted(stock.items(), key=lambda x: -x[1][1]):
+        if not mac and len(addr) == 17 and addr.count(":") == 5:  # Linux/Windows: address is the MAC
+            mac = addr.upper()
         cd = by_mac.get(norm_mac(mac))
         if not cd:
             log(f"=== {addr} mac={mac or '?'} - not in your Mi Home account, not touching it")
@@ -769,6 +786,14 @@ def my_devices() -> dict:
     return json.loads(MY_DEVICES.read_text()) if MY_DEVICES.exists() else {}
 
 
+def is_mine(address: str, mine: dict | None = None) -> bool:
+    mine = my_devices() if mine is None else mine
+    if address in mine:
+        return True
+    a = address.upper()
+    return any(v.get("mac", "").upper() == a for v in mine.values())
+
+
 def add_my_device(address: str, **info) -> None:
     d = my_devices()
     d.setdefault(address, {}).update({k: v for k, v in info.items() if v})
@@ -825,8 +850,10 @@ async def pvvx_targets(timeout: float, only: str | None = None, skip: str | None
     log(f"targets: {', '.join(v.get('name', a) for a, v in mine.items())}")
     log(f"scanning {timeout:.0f}s...")
     found = await scan(timeout)
-    t = [(a, plain_name(n), r) for a, (n, r, _m) in found.items() if a in mine]
-    missing = [v.get("name", a) for a, v in mine.items() if a not in found]
+    t = [(a, plain_name(n), r) for a, (n, r, _m) in found.items() if is_mine(a, mine)]
+    seen = {k for k, *_ in t}
+    seen_macs = {k.upper() for k in seen}
+    missing = [v.get("name", a) for a, v in mine.items() if a not in seen and v.get("mac", "").upper() not in seen_macs]
     if missing:
         log(f"not in range: {', '.join(missing)}")
     return sorted(t, key=lambda x: -x[2])
@@ -963,7 +990,7 @@ async def cmd_name(args):
     for k, new in pairs:
         addr, old = resolve_target(k)
         addr = by_name.get(addr, addr)
-        if addr not in my_devices():
+        if not is_mine(addr):
             log(f"=== {k}: not one of my devices - skipped")
             continue
         log(f"=== {k} ({old}) -> '{new}'")
@@ -987,7 +1014,7 @@ async def cmd_name(args):
 
 async def cmd_raw(args):
     """Debug: send hex commands to 0x1F1F of one of my devices and print all notifications."""
-    if args.address not in my_devices():
+    if not is_mine(args.address):
         raise SystemExit("not one of my devices")
     c = await connect(args.address)
     try:
@@ -1021,6 +1048,7 @@ def main():
     s = sub.add_parser("flash"); s.add_argument("address"); s.add_argument("--firmware", default=str(DEFAULT_FW))
     s.add_argument("--token", help="Mi token (24 hex) from Xiaomi cloud, needed for stock fw 2.1.1_0159")
     s = sub.add_parser("batch"); s.add_argument("--timeout", type=float, default=60)
+    s.add_argument("--force-hw", action="store_true", help="flash even an unknown hardware revision")
     s.add_argument("--name-prefix", default="Temp ", help="BLE name = prefix + Mi Home name")
     s.add_argument("--keep-name", action="store_true", help="do not rename to the Mi Home name")
     s.add_argument("--firmware", default=str(DEFAULT_FW))
