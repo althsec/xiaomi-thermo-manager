@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Downloads the firmware files used by pvvx_tool.py from pvvx/ATC_MiThermometer.
+# Downloads the firmware files used by xiaomi_thermo_manager from pvvx/ATC_MiThermometer.
 cd "$(dirname "$0")"
 BASE=https://raw.githubusercontent.com/pvvx/ATC_MiThermometer/master
 curl -fsSL -o ATC_v59.bin "$BASE/bin/ATC_v59.bin"

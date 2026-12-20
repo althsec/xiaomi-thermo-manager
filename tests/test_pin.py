@@ -6,8 +6,8 @@ import keyring
 import pytest
 from keyring.backend import KeyringBackend
 
-import pin_code
-from pin_code import (
+from xiaomi_thermo_manager.pvvx import pin as pin_code
+from xiaomi_thermo_manager.pvvx.pin import (
     DISABLED_PIN,
     PinStatus,
     PinVault,
@@ -50,6 +50,7 @@ def memory_keyring() -> MemoryKeyring:
 def replying(reply: bytes | None) -> pin_code.CommandSender:
     async def send(command: bytes, reply_id: int, timeout_seconds: float) -> bytes | None:
         return reply
+
     return send
 
 

@@ -1,6 +1,6 @@
 Third-party notices
 
-xiaomi_cloud.py is based on PiotrMachowski/Xiaomi-cloud-tokens-extractor,
+xiaomi_thermo_manager/xiaomi/cloud.py is based on PiotrMachowski/Xiaomi-cloud-tokens-extractor,
 Copyright (c) Piotr Machowski, MIT License.
 Firmware files are not included; firmware/download.sh fetches them from
 pvvx/ATC_MiThermometer, under that project's own terms.

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Run a pvvx_tool.py command through Terminal.app (the app that holds the macOS Bluetooth
+# Run a command-line command through Terminal.app (the app that holds the macOS Bluetooth
 # permission), wait for it to finish and print its log. Usage: ./thermo <command> [args...]
 # Example: ./thermo batch    ./thermo identify    ./thermo name 1="Temp Sypialnia"
 set -e

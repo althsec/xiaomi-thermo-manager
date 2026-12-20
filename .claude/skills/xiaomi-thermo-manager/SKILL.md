@@ -1,5 +1,5 @@
 ---
-name: termometry
+name: xiaomi-thermo-manager
 description: Manage the user's Xiaomi LYWSD03MMC thermometers on pvvx firmware - flash new ones (incl. stock fw 2.1.1_xxxx via Xiaomi cloud token), change settings for all or selected, show numbers on displays to identify them, rename them, read MACs/HW/firmware versions, explain bindkey/PIN/Home Assistant. Use when the user mentions thermometers, termometry, pvvx, LYWSD03MMC, flashing, BTHome, thermometer config/names/interval.
 ---
 
@@ -9,12 +9,12 @@ Repo: `~/repositories/xiaomi-thermo-pvvx`. Two ways to do anything here:
 
 1. **The user's own app** (preferred for routine tasks - the goal is that the user does not
    need Claude): full-screen terminal app, EN/PL, live readings.
-   `menu.command` (double-click in Finder) or `.venv/bin/python tui.py` in **Terminal.app**.
+   `menu.command` (double-click in Finder) or `.venv/bin/python -m xiaomi_thermo_manager` in **Terminal.app**.
    When the user asks "how do I…", answer with the app key, not by running things yourself.
 2. **Claude via CLI**: `./thermo <command>` - only when the user asks you to do it, or for
    something the app cannot do (debugging, bulk scripted changes).
 
-## The app (tui.py) - what to tell the user
+## The app (python -m xiaomi_thermo_manager) - what to tell the user
 Table of the user's thermometers: name, temp, humidity, battery, signal (live from BTHome
 adverts), Hardware (e.g. B1.4), Firmware (green **pvvx** / yellow **Xiaomi (stock)**),
 Version, MAC (for Home Assistant), last seen. Status line counts stock Xiaomi devices nearby.
@@ -36,7 +36,7 @@ Version, MAC (for Home Assistant), last seen. Status line counts stock Xiaomi de
 While an operation runs, live readings pause (one Bluetooth user at a time); the log pane shows progress.
 
 ## CLI (`./thermo`, for Claude)
-Runs `pvvx_tool.py` **via Terminal.app** (only Terminal has the macOS Bluetooth permission;
+Runs `python -m xiaomi_thermo_manager.cli` **via Terminal.app** (only Terminal has the macOS Bluetooth permission;
 python started from Claude aborts with exit 134) and prints the log when done. Bash timeout
 up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for several.
 
@@ -49,15 +49,15 @@ up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for se
 | `./thermo name 1="Temp Sypialnia"` | Set BLE name by identify number or current name |
 | `./thermo macs` | Read MACs (cmd `0x10` alone - never send `1000`, that resets the MAC) |
 | `./thermo info <uuid>` | Firmware/hardware + current pvvx config |
-| `.venv/bin/python xiaomi_cloud.py devices` | Mi Home BLE devices (secrets masked). No Bluetooth, run directly |
-| `.venv/bin/python xiaomi_cloud.py login` | QR login, done by the user |
+| `.venv/bin/python -m xiaomi_thermo_manager.cli cloud devices` | Mi Home BLE devices (secrets masked). No Bluetooth, run directly |
+| `.venv/bin/python -m xiaomi_thermo_manager.cli cloud login` | QR login, done by the user |
 
 `config-all`, `identify`, `macs` accept `--only "Sypialnia,Biuro"` / `--skip "Kuchnia"`.
 
 ## Files
 - `config.json` - desired settings for all; `per_device: {"Temp Kuchnia": {...}}` overrides.
 - `my_devices.json` (gitignored) - allowlist: address → name, mac, hw, firmware, version.
-- `secrets/`, keyring service `xiaomi-thermo-pvvx` - Xiaomi passToken (never the password).
+- `secrets/`, keyring service `xiaomi-thermo-manager` - Xiaomi passToken (never the password).
 - `logs/last.log` (CLI), `devices.jsonl` (history), `ui.json` (app language).
 
 ## Knowledge for answering questions
@@ -75,14 +75,14 @@ up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for se
   `70 03` flash error); `000000` disables. With a PIN the command and OTA characteristics need an
   authenticated LE Secure Connections link: the OS pairing dialog asks once, the user types the PIN
   (never Claude). Toggling on/off erases the device's bonds and it reboots on disconnect.
-  PINs: keyring service `xiaomi-thermo-pvvx-pin`, one JSON entry per MAC (`pin`, `previous_pin`,
+  PINs: keyring service `xiaomi-thermo-manager-pin`, one JSON entry per MAC (`pin`, `previous_pin`,
   `is_confirmed`); written before sending, so a lost reply leaves both PINs ("⚠ unconfirmed").
   Claude may run `./thermo pin --random|--disable` (never prints PINs) but must not read or show PINs.
   Lockout fallback: TelinkMiFlasher on an Android phone pairs with the PIN; lost PIN = UART flasher.
 - **Platforms:** macOS (Terminal.app only), Linux (BlueZ, `bluetooth` group), Windows 10/11 -
   code is prepared (MAC matching, keyring, QR via browser) but only macOS was tested.
   `thermo`, `run.sh`, `*.command` are macOS-only.
-- **GitHub:** public repo https://github.com/quuezy/xiaomi-thermo-pvvx (MIT), `gh` is logged in,
+- **GitHub:** public repo https://github.com/quuezy/xiaomi-thermo-manager (MIT), `gh` is logged in,
   plain `git push` works. Push only when the user asks. Secrets/device data are gitignored -
   never commit `my_devices.json`, `secrets/`, `devices.jsonl`, `logs/` or MACs/UUIDs.
 

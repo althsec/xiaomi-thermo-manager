@@ -5,6 +5,7 @@ authenticated (LE Secure Connections, passkey) link: the host has to pair once
 and type the PIN. Advertisements (BTHome readings) are not affected.
 Source: pvvx/ATC_MiThermometer src/cmd_parser.c (CMD_ID_PINCODE) and src/app_att.c.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -14,20 +15,22 @@ from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Final, Protocol
 
-import keyring
-import keyring.errors
+from xiaomi_thermo_manager.bluetooth.gatt import GattClient
+from xiaomi_thermo_manager.pvvx.commands import Command, send_command
+from xiaomi_thermo_manager.secret_store import SERVICE_PREFIX, read_secret, write_secret
 
 PIN_DIGIT_COUNT = 6
 DISABLED_PIN = 0
 LOWEST_PIN = 1
 HIGHEST_PIN = 999_999
 
-COMMAND_SET_PIN = 0x70
+COMMAND_SET_PIN = Command.SET_PIN
 PIN_BYTE_ORDER: Final = "little"
 PIN_FIELD_SIZE_BYTES = 4
 SET_PIN_REPLY_TIMEOUT_SECONDS = 8.0
 
-PIN_KEYRING_SERVICE = "xiaomi-thermo-pvvx-pin"
+SET_PIN_REPLY_LENGTH = 2
+PIN_KEYRING_SERVICE = SERVICE_PREFIX + "-pin"
 
 
 class SetPinOutcome(Enum):
@@ -94,7 +97,7 @@ def build_set_pin_command(pin: int) -> bytes:
 def interpret_set_pin_reply(reply: bytes | None) -> SetPinOutcome:
     if reply is None:
         return SetPinOutcome.NO_REPLY
-    if len(reply) < 2 or reply[0] != COMMAND_SET_PIN:
+    if len(reply) < SET_PIN_REPLY_LENGTH or reply[0] != COMMAND_SET_PIN:
         return SetPinOutcome.UNKNOWN_REPLY
     return SET_PIN_REPLY_CODES.get(reply[1], SetPinOutcome.UNKNOWN_REPLY)
 
@@ -114,12 +117,13 @@ class PinVault:
         self.service = service
 
     def load(self, mac: str) -> StoredPin | None:
-        raw = keyring.get_password(self.service, normalize_mac(mac))
+        raw = read_secret(self.service, normalize_mac(mac))
         if raw is None:
             return None
         fields = json.loads(raw)
-        return StoredPin(pin=int(fields["pin"]), previous_pin=int(fields["previous_pin"]),
-                         is_confirmed=bool(fields["is_confirmed"]))
+        return StoredPin(
+            pin=int(fields["pin"]), previous_pin=int(fields["previous_pin"]), is_confirmed=bool(fields["is_confirmed"])
+        )
 
     def status(self, mac: str) -> PinStatus:
         stored = self.load(mac)
@@ -130,7 +134,7 @@ class PinVault:
         return stored.pin if stored else DISABLED_PIN
 
     def save(self, mac: str, stored: StoredPin) -> None:
-        keyring.set_password(self.service, normalize_mac(mac), json.dumps(asdict(stored)))
+        write_secret(self.service, normalize_mac(mac), json.dumps(asdict(stored)))
 
     def begin_change(self, mac: str, new_pin: int) -> None:
         self.save(mac, StoredPin(pin=new_pin, previous_pin=self.current_pin(mac), is_confirmed=False))
@@ -154,8 +158,18 @@ async def change_pin(send_command: CommandSender, vault: PinVault, mac: str, new
     except asyncio.TimeoutError:
         reply = None
     outcome = interpret_set_pin_reply(reply)
-    if outcome in (SetPinOutcome.SAVED, SetPinOutcome.UNCHANGED):
-        vault.confirm(mac)
-    elif outcome == SetPinOutcome.FLASH_ERROR:
-        vault.roll_back(mac)
+    match outcome:
+        case SetPinOutcome.SAVED | SetPinOutcome.UNCHANGED:
+            vault.confirm(mac)
+        case SetPinOutcome.FLASH_ERROR:
+            vault.roll_back(mac)
+        case SetPinOutcome.NO_REPLY | SetPinOutcome.UNKNOWN_REPLY:
+            pass  # both PINs stay in the keyring until the user checks which one the device has
     return outcome
+
+
+async def change_pin_on_device(client: GattClient, vault: PinVault, mac: str, new_pin: int) -> SetPinOutcome:
+    async def send(command: bytes, reply_id: int, timeout_seconds: float) -> bytes | None:
+        return await send_command(client, command, reply_to=Command(reply_id), timeout_seconds=timeout_seconds)
+
+    return await change_pin(send, vault, mac, new_pin)
