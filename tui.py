@@ -29,18 +29,37 @@ from textual.widgets import Button, DataTable, Header, Input, Label, RichLog, Se
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import pvvx_tool as t  # noqa: E402
+from pin_code import DISABLED_PIN, PinStatus, PinVault, SetPinOutcome, format_pin, generate_pin, parse_pin  # noqa: E402
 
 UI_FILE = HERE / "ui.json"
-COLS = ("sel", "name", "temp", "hum", "batt", "rssi", "hw", "fw", "ver", "mac", "seen")
+COLS = ("sel", "name", "temp", "hum", "batt", "rssi", "hw", "fw", "ver", "pin", "mac", "seen")
+PIN_MODE_RANDOM_EACH = "random_each"
+PIN_MODE_SHARED = "shared"
+PIN_MODE_DISABLE = "disable"
+MASKED_PIN = "••••••"
 
 # ----------------------------------------------------------------------------- i18n
 TR = {
     "en": {
         "title": "pvvx thermometers",
         "col_sel": " ", "col_name": "Name", "col_temp": "Temp", "col_hum": "Humidity", "col_batt": "Battery",
-        "col_rssi": "Signal", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Version", "col_mac": "MAC", "col_seen": "Seen", "stock": "Xiaomi (stock)",
+        "col_rssi": "Signal", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Version", "col_pin": "PIN", "col_mac": "MAC", "col_seen": "Seen", "stock": "Xiaomi (stock)",
+        "pin_enabled": "🔒 on", "pin_disabled": "off", "pin_unconfirmed": "⚠ unconfirmed", "pin_unknown": "—",
+        "pin_title": "Connection PIN for: {who}",
+        "pin_mode": "What to do", "pin_mode_random": "Random PIN, different for each", "pin_mode_shared": "One PIN for all selected",
+        "pin_mode_disable": "Remove the PIN", "pin_input": "PIN (6 digits)",
+        "pin_warning": "Without the PIN nobody can connect (change settings, name, firmware). Readings for Home Assistant keep working.\n"
+                       "PINs are stored in the Keychain - Shift+P shows them. The first connection afterwards makes macOS ask for the PIN once.\n"
+                       "A lost PIN can only be undone by opening the thermometer (wired flasher).",
+        "pin_invalid": "The PIN must be exactly 6 digits, not 000000.",
+        "pin_no_mac": "no MAC known - press v first", "pin_outcome_saved": "PIN saved", "pin_outcome_unchanged": "PIN already set",
+        "pin_outcome_flash_error": "device could not save it - old PIN kept", "pin_outcome_no_reply": "no reply - PIN uncertain, both kept in Keychain",
+        "pin_outcome_unknown_reply": "unexpected reply - PIN uncertain", "pin_disabled_done": "PIN removed",
+        "pin_after": "Done. On the next connection macOS asks for the pairing code once - Shift+P shows the PINs.",
+        "pin_pairing_hint": "{names}: PIN protected - if macOS asks for a pairing code, type the PIN (Shift+P).",
+        "reveal_title": "PINs (Keychain)", "reveal_show": "Show PINs", "reveal_previous": "previous: {pin}", "close": "Close",
         "keys": "[b]space[/] select  [b]a[/] all  [b]s[/] settings  [b]i[/] identify+name  [b]n[/] rename  "
-                "[b]c[/] clear digits  [b]v[/] versions  [b]f[/] flash new  [b]x[/] Xiaomi login  [b]l[/] PL  [b]q[/] quit",
+                "[b]c[/] clear digits  [b]v[/] versions  [b]p[/] PIN  [b]P[/] show PINs  [b]f[/] flash new  [b]x[/] Xiaomi login  [b]l[/] PL  [b]q[/] quit",
         "status": "{mine} of my thermometers in range · {stock} stock Xiaomi nearby · selected: {sel}",
         "scan_paused": "Bluetooth busy - live readings paused",
         "never": "-", "ago": "{s}s ago", "not_in_range": "not in range",
@@ -64,9 +83,23 @@ TR = {
     "pl": {
         "title": "Termometry pvvx",
         "col_sel": " ", "col_name": "Nazwa", "col_temp": "Temp.", "col_hum": "Wilgotność", "col_batt": "Bateria",
-        "col_rssi": "Sygnał", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Wersja", "col_mac": "MAC", "col_seen": "Widziany", "stock": "Xiaomi (fabryczny)",
+        "col_rssi": "Sygnał", "col_hw": "Hardware", "col_fw": "Firmware", "col_ver": "Wersja", "col_pin": "PIN", "col_mac": "MAC", "col_seen": "Widziany", "stock": "Xiaomi (fabryczny)",
+        "pin_enabled": "🔒 wł.", "pin_disabled": "wył.", "pin_unconfirmed": "⚠ niepewny", "pin_unknown": "—",
+        "pin_title": "PIN połączenia dla: {who}",
+        "pin_mode": "Co zrobić", "pin_mode_random": "Losowy PIN, inny dla każdego", "pin_mode_shared": "Jeden PIN dla wszystkich wybranych",
+        "pin_mode_disable": "Usuń PIN", "pin_input": "PIN (6 cyfr)",
+        "pin_warning": "Bez PINu nikt się nie połączy (ustawienia, nazwa, firmware). Odczyty dla Home Assistanta działają dalej.\n"
+                       "PINy trafiają do Pęku kluczy - Shift+P je pokazuje. Przy pierwszym połączeniu macOS raz poprosi o PIN.\n"
+                       "Zgubiony PIN da się cofnąć tylko rozkręcając termometr (flasher na kabelkach).",
+        "pin_invalid": "PIN musi mieć dokładnie 6 cyfr i nie może być 000000.",
+        "pin_no_mac": "nieznany MAC - najpierw v", "pin_outcome_saved": "PIN zapisany", "pin_outcome_unchanged": "PIN już był ustawiony",
+        "pin_outcome_flash_error": "termometr nie zapisał - zostaje stary PIN", "pin_outcome_no_reply": "brak odpowiedzi - PIN niepewny, oba w Pęku kluczy",
+        "pin_outcome_unknown_reply": "dziwna odpowiedź - PIN niepewny", "pin_disabled_done": "PIN usunięty",
+        "pin_after": "Gotowe. Przy następnym połączeniu macOS raz poprosi o kod parowania - Shift+P pokazuje PINy.",
+        "pin_pairing_hint": "{names}: chronione PINem - jeśli macOS zapyta o kod parowania, wpisz PIN (Shift+P).",
+        "reveal_title": "PINy (Pęk kluczy)", "reveal_show": "Pokaż PINy", "reveal_previous": "poprzedni: {pin}", "close": "Zamknij",
         "keys": "[b]spacja[/] zaznacz  [b]a[/] wszystkie  [b]s[/] ustawienia  [b]i[/] cyfry+nazwy  [b]n[/] nazwa  "
-                "[b]c[/] wyczyść cyfry  [b]v[/] wersje  [b]f[/] flash nowych  [b]x[/] logowanie Xiaomi  [b]l[/] EN  [b]q[/] wyjście",
+                "[b]c[/] wyczyść cyfry  [b]v[/] wersje  [b]p[/] PIN  [b]P[/] pokaż PINy  [b]f[/] flash nowych  [b]x[/] logowanie Xiaomi  [b]l[/] EN  [b]q[/] wyjście",
         "status": "{mine} moich termometrów w zasięgu · {stock} stockowych Xiaomi w pobliżu · zaznaczone: {sel}",
         "scan_paused": "Bluetooth zajęty - odczyty na żywo wstrzymane",
         "never": "-", "ago": "{s}s temu", "not_in_range": "poza zasięgiem",
@@ -262,6 +295,108 @@ class ConfirmScreen(ModalScreen):
             self.dismiss(self.query_one("#val", Input).value if self.input_value is not None else True)
 
 
+def pin_cell(tr: dict, mac: str | None) -> Text:
+    status = PinVault().status(mac) if mac else PinStatus.UNKNOWN
+    styles = {PinStatus.ENABLED: "bold green", PinStatus.DISABLED: "dim", PinStatus.UNCONFIRMED: "bold yellow", PinStatus.UNKNOWN: "dim"}
+    return Text(tr["pin_" + status.value], style=styles[status])
+
+
+class PinScreen(ModalScreen):
+    DEFAULT_CSS = """
+    PinScreen { align: center middle; }
+    #box { width: 90; height: auto; border: thick $warning; background: $surface; padding: 1 2; }
+    #pin_row { height: auto; padding-top: 1; }
+    #pin_row Label { width: 26; padding-top: 1; }
+    #warning { padding-top: 1; color: $warning; }
+    #buttons { height: auto; align-horizontal: right; padding-top: 1; }
+    #buttons Button { margin-left: 2; }
+    """
+
+    def __init__(self, tr: dict, who: str):
+        super().__init__()
+        self.tr, self.who = tr, who
+
+    def compose(self) -> ComposeResult:
+        tr = self.tr
+        with Vertical(id="box"):
+            yield Label(Text(tr["pin_title"].format(who=self.who), style="bold"))
+            yield Label(tr["pin_mode"])
+            yield Select([(tr["pin_mode_random"], PIN_MODE_RANDOM_EACH), (tr["pin_mode_shared"], PIN_MODE_SHARED),
+                          (tr["pin_mode_disable"], PIN_MODE_DISABLE)], value=PIN_MODE_RANDOM_EACH, allow_blank=False, id="mode")
+            with Horizontal(id="pin_row"):
+                yield Label(tr["pin_input"])
+                yield Input(password=True, max_length=6, restrict=r"[0-9]*", id="pin", disabled=True)
+            yield Static(tr["pin_warning"], id="warning")
+            with Horizontal(id="buttons"):
+                yield Button(tr["cancel"], id="cancel")
+                yield Button(tr["yes"], variant="warning", id="go")
+
+    def on_select_changed(self, ev: Select.Changed) -> None:
+        self.query_one("#pin", Input).disabled = ev.value != PIN_MODE_SHARED
+
+    def on_button_pressed(self, ev: Button.Pressed) -> None:
+        if ev.button.id != "go":
+            self.dismiss(None)
+            return
+        mode = self.query_one("#mode", Select).value
+        shared_pin = None
+        if mode == PIN_MODE_SHARED:
+            shared_pin = parse_pin(self.query_one("#pin", Input).value)
+            if shared_pin is None or shared_pin == DISABLED_PIN:
+                self.notify(self.tr["pin_invalid"], severity="error")
+                return
+        self.dismiss((mode, shared_pin))
+
+
+class PinRevealScreen(ModalScreen):
+    DEFAULT_CSS = """
+    PinRevealScreen { align: center middle; }
+    #box { width: 70; height: auto; max-height: 90%; border: thick $accent; background: $surface; padding: 1 2; }
+    #toggle_row { height: auto; padding-bottom: 1; }
+    #toggle_row Label { padding: 1 1 0 0; }
+    .pin_line { height: 1; }
+    #buttons { height: auto; align-horizontal: right; padding-top: 1; }
+    """
+
+    def __init__(self, tr: dict, rows: list[tuple[str, str]]):
+        super().__init__()
+        self.tr, self.rows = tr, rows  # (name, mac)
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="box"):
+            yield Label(Text(self.tr["reveal_title"], style="bold"))
+            with Horizontal(id="toggle_row"):
+                yield Label(self.tr["reveal_show"])
+                yield Switch(False, id="show")
+            for index in range(len(self.rows)):
+                yield Static(id=f"line{index}", classes="pin_line")
+            with Horizontal(id="buttons"):
+                yield Button(self.tr["close"], variant="primary", id="close")
+
+    def on_mount(self) -> None:
+        self.show_pin_lines(is_revealed=False)
+
+    def on_switch_changed(self, ev: Switch.Changed) -> None:
+        self.show_pin_lines(is_revealed=ev.value)
+
+    def show_pin_lines(self, is_revealed: bool) -> None:
+        vault = PinVault()
+        for index, (name, mac) in enumerate(self.rows):
+            stored = vault.load(mac) if mac else None
+            line = Text(f"{name:24}")
+            if stored is None or stored.status == PinStatus.DISABLED:
+                line.append(self.tr["pin_disabled"] if stored else self.tr["pin_unknown"], style="dim")
+            else:
+                line.append(format_pin(stored.pin) if is_revealed else MASKED_PIN, style="bold green")
+                if stored.status == PinStatus.UNCONFIRMED:
+                    previous = format_pin(stored.previous_pin) if is_revealed else MASKED_PIN
+                    line.append("  " + self.tr["reveal_previous"].format(pin=previous), style="yellow")
+            self.query_one(f"#line{index}", Static).update(line)
+
+    def on_button_pressed(self, ev: Button.Pressed) -> None:
+        self.dismiss(None)
+
+
 # ----------------------------------------------------------------------------- app
 class ThermoApp(App):
     CSS = """
@@ -275,7 +410,7 @@ class ThermoApp(App):
         Binding("s", "settings", show=False), Binding("i", "identify", show=False),
         Binding("n", "rename", show=False), Binding("c", "clear_digits", show=False),
         Binding("f", "flash", show=False), Binding("v", "versions", show=False), Binding("x", "login", show=False),
-        Binding("l", "lang", show=False), Binding("q", "quit", show=False),
+        Binding("p", "pin", show=False), Binding("P", "reveal_pins", show=False), Binding("l", "lang", show=False), Binding("q", "quit", show=False),
     ]
 
     def __init__(self):
@@ -400,6 +535,7 @@ class ThermoApp(App):
                 "hw": Text(v.get("hw") or "?", style="dim" if not v.get("hw") else ""),
                 "fw": fw_cell,
                 "ver": Text(ver or "?", style="" if ver else "dim"),
+                "pin": pin_cell(tr, v.get("mac")),
                 "mac": Text(v.get("mac", "?"), style="dim"),
                 "seen": Text(tr["ago"].format(s=int(now - seen)) if seen else tr["not_in_range"], style=dim),
             }
@@ -439,6 +575,9 @@ class ThermoApp(App):
                if a in mine and (self.live.get(a, {}).get("seen") or 0) > now - 180]
         if not out:
             self.notify(self.tr["targets_none"], severity="warning")
+        protected = [name for addr, name, _ in out if t.is_pin_protected(addr)]
+        if protected:
+            self.notify(self.tr["pin_pairing_hint"].format(names=", ".join(protected)), timeout=15)
         return sorted(out, key=lambda x: -x[2])
 
     def who(self) -> str:
@@ -587,6 +726,42 @@ class ThermoApp(App):
             v = t.my_devices().get(addr, {})
             return f"{v.get('hw')} · {v.get('firmware')} {v.get('version')}"
         await self.run_op(t.for_each_pvvx(targets, fn))
+
+    @work(exclusive=True, group="op")
+    async def action_pin(self) -> None:
+        if self.busy:
+            return self.notify(self.tr["busy"])
+        choice = await self.push_screen_wait(PinScreen(self.tr, self.who()))
+        if not choice:
+            return
+        mode, shared_pin = choice
+        targets = self.targets()
+        if not targets:
+            return
+        outcome_text = {
+            SetPinOutcome.SAVED: self.tr["pin_outcome_saved"], SetPinOutcome.UNCHANGED: self.tr["pin_outcome_unchanged"],
+            SetPinOutcome.FLASH_ERROR: self.tr["pin_outcome_flash_error"], SetPinOutcome.NO_REPLY: self.tr["pin_outcome_no_reply"],
+            SetPinOutcome.UNKNOWN_REPLY: self.tr["pin_outcome_unknown_reply"],
+        }
+
+        async def fn(c, addr, name):
+            mac = t.my_devices().get(addr, {}).get("mac")
+            if not mac:
+                return self.tr["pin_no_mac"]
+            new_pin = {PIN_MODE_DISABLE: DISABLED_PIN, PIN_MODE_SHARED: shared_pin}.get(mode) or generate_pin()
+            outcome = await t.set_pin_on(c, mac, new_pin)
+            t.record({"address": addr, "name": name, "event": "pin", "outcome": outcome.value, "enabled": new_pin != DISABLED_PIN})
+            if mode == PIN_MODE_DISABLE and outcome == SetPinOutcome.SAVED:
+                return self.tr["pin_disabled_done"]
+            return outcome_text[outcome]
+        await self.run_op(t.for_each_pvvx(targets, fn))
+        self.notify(self.tr["pin_after"], timeout=20)
+
+    def action_reveal_pins(self) -> None:
+        mine = t.my_devices()
+        addrs = self.selected or set(mine)
+        rows = [(mine[a].get("name", a), mine[a].get("mac", "")) for a in sorted(addrs, key=lambda a: mine[a].get("name", a))]
+        self.push_screen(PinRevealScreen(self.tr, rows))
 
     @work(exclusive=True, group="op")
     async def action_flash(self) -> None:

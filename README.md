@@ -10,7 +10,7 @@ from a Mac, for a whole batch at once:
 
 ## Setup
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # + requirements-dev.txt for tests
 ./firmware/download.sh                  # pvvx + signed original firmware (from pvvx repo)
 .venv/bin/python xiaomi_cloud.py login   # once: scan the QR with the Mi Home app
 ```
@@ -23,7 +23,17 @@ The Xiaomi session (passToken, not the password) is stored in the OS keyring
 ```
 Live table of your thermometers (temperature, humidity, battery, signal from BTHome adverts),
 `space` select, `a` all, `s` settings for selected/all, `i` digits on displays + naming,
-`n` rename, `c` clear digits, `f` flash new ones, `x` Xiaomi QR login, `l` EN/PL, `q` quit.
+`n` rename, `c` clear digits, `v` versions, `p` PIN, `Shift+P` show PINs, `f` flash new ones,
+`x` Xiaomi QR login, `l` EN/PL, `q` quit.
+
+### Connection PIN
+`p` sets a 6-digit PIN on the selected (or all) thermometers: a random one for each, one shared PIN,
+or removes it. With a PIN, pvvx accepts commands and firmware updates only from a host that paired
+with that PIN (LE Secure Connections passkey); BTHome readings for Home Assistant are not affected.
+PINs live in the OS keyring (service `xiaomi-thermo-pvvx-pin`, one entry per MAC); `Shift+P` shows them,
+masked until revealed. The first connection after setting a PIN makes macOS ask for it once.
+**A lost PIN can only be cleared with a wired (UART) flasher.** CLI: `./thermo pin --random | --disable`
+(never prints the PIN).
 
 ### Platforms
 - **macOS** – Bluetooth works only from Terminal.app (it holds the permission); `tui.py`

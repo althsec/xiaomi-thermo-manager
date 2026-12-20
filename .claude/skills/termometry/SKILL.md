@@ -27,6 +27,8 @@ Version, MAC (for Home Assistant), last seen. Status line counts stock Xiaomi de
 | `n` | rename selected (max 18 bytes) |
 | `c` | clear digits on displays |
 | `v` | read Hardware / Firmware / Version (also refreshed on every connection) |
+| `p` | connection PIN for selected/all: random per device, one shared, or remove |
+| `Shift+P` | show stored PINs (masked until the switch is flipped) |
 | `f` | flash new thermometers (must be in the user's Mi Home first; name prefix asked) |
 | `x` | Xiaomi QR login (user scans QR with Mi Home app) |
 | `l` / `q` | switch EN/PL / quit |
@@ -69,9 +71,14 @@ up to 600000 ms; `batch` takes ~4 min per thermometer - run in background for se
 - **Bindkey (encryption):** encrypts the adverts only (neighbours can't read/spoof readings).
   NOT a connection lock. HA then needs each device's key; the app's live readings show "-".
   The tool does not yet read/display the key - warn before anyone enables "encrypted".
-- **PIN:** pvvx cmd `0x70` + uint32 LE, 6 digits, `000000` disables. Blocks connecting without
-  the code (OS pairing dialog asks for it - user types it). Forgotten PIN = only a hardware
-  (UART) flasher recovers it. Not implemented in the tool yet; not tested on macOS.
+- **PIN:** implemented. pvvx cmd `0x70` + uint32 LE (reply `70 01` saved, `70 00` unchanged,
+  `70 03` flash error); `000000` disables. With a PIN the command and OTA characteristics need an
+  authenticated LE Secure Connections link: the OS pairing dialog asks once, the user types the PIN
+  (never Claude). Toggling on/off erases the device's bonds and it reboots on disconnect.
+  PINs: keyring service `xiaomi-thermo-pvvx-pin`, one JSON entry per MAC (`pin`, `previous_pin`,
+  `is_confirmed`); written before sending, so a lost reply leaves both PINs ("⚠ unconfirmed").
+  Claude may run `./thermo pin --random|--disable` (never prints PINs) but must not read or show PINs.
+  Lockout fallback: TelinkMiFlasher on an Android phone pairs with the PIN; lost PIN = UART flasher.
 - **Platforms:** macOS (Terminal.app only), Linux (BlueZ, `bluetooth` group), Windows 10/11 -
   code is prepared (MAC matching, keyring, QR via browser) but only macOS was tested.
   `thermo`, `run.sh`, `*.command` are macOS-only.
