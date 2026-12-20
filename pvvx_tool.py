@@ -36,6 +36,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import serialization
 
+from pin_code import DISABLED_PIN, PinStatus, PinVault, SetPinOutcome, change_pin, generate_pin
+
+CMD_GET_CONFIG = 0x55
+
 HERE = Path(__file__).resolve().parent
 DEFAULT_FW = HERE / "firmware" / "ATC_v59.bin"
 LOG_FILE = HERE / "devices.jsonl"
@@ -859,6 +863,27 @@ async def pvvx_targets(timeout: float, only: str | None = None, skip: str | None
     return sorted(t, key=lambda x: -x[2])
 
 
+PAIRING_WAIT_SECONDS = 90.0
+PIN_GUARDED_STATUSES = (PinStatus.ENABLED, PinStatus.UNCONFIRMED)
+
+
+def is_pin_protected(address: str) -> bool:
+    mac = my_devices().get(address, {}).get("mac")
+    return bool(mac) and PinVault().status(mac) in PIN_GUARDED_STATUSES
+
+
+async def wait_until_paired(client: BleakClient) -> None:
+    """The first protected command makes the OS show its pairing dialog; give the user time to type the PIN."""
+    log("  PIN protected - if the system asks for a pairing code, type this thermometer's PIN")
+    await custom_cmd(client, bytes([CMD_GET_CONFIG]), want=CMD_GET_CONFIG, timeout=PAIRING_WAIT_SECONDS)
+
+
+async def set_pin_on(client: BleakClient, mac: str, new_pin: int) -> SetPinOutcome:
+    async def send(command: bytes, reply_id: int, timeout_seconds: float) -> bytes | None:
+        return await custom_cmd(client, command, want=reply_id, timeout=timeout_seconds)
+    return await change_pin(send, PinVault(), mac, new_pin)
+
+
 async def for_each_pvvx(targets, fn):
     """Connect to every target, skip non-pvvx devices, call fn(client, address, name)."""
     results = []
@@ -871,6 +896,8 @@ async def for_each_pvvx(targets, fn):
             results.append((name, "unreachable"))
             continue
         try:
+            if is_pin_protected(addr) and has_service(c, UUID_CUSTOM_SVC):
+                await wait_until_paired(c)
             try:  # remember hardware/firmware while connected anyway
                 info = await device_info(c)
                 if has_service(c, UUID_CUSTOM_SVC):
@@ -899,6 +926,19 @@ async def for_each_pvvx(targets, fn):
     for n, r in results:
         log(f"  {n}: {r}")
     return results
+
+
+async def cmd_pin(args):
+    """Set a random PIN per thermometer (stored in the keyring, never printed) or disable it."""
+    async def fn(c, addr, name):
+        mac = my_devices().get(addr, {}).get("mac")
+        if not mac:
+            return "no MAC known - run macs first"
+        new_pin = DISABLED_PIN if args.disable else generate_pin()
+        outcome = await set_pin_on(c, mac, new_pin)
+        record({"address": addr, "name": name, "event": "pin", "outcome": outcome.value, "enabled": new_pin != DISABLED_PIN})
+        return f"PIN {'disabled' if args.disable else 'set (stored in keyring)'}: {outcome.value}"
+    await for_each_pvvx(await pvvx_targets(args.timeout, args.only, args.skip), fn)
 
 
 def desired_cfg_for(name: str) -> argparse.Namespace:
@@ -1075,6 +1115,10 @@ def main():
     s.add_argument("--clear", action="store_true", help="remove the numbers, back to normal display")
     s = sub.add_parser("name"); s.add_argument("assign", nargs="+", help='1="Temp Sypialnia" or "ATC_82C972=Temp Balkon"')
     s.add_argument("--timeout", type=float, default=40)
+    s = sub.add_parser("pin", parents=[sel]); s.add_argument("--timeout", type=float, default=60)
+    pin_mode = s.add_mutually_exclusive_group(required=True)
+    pin_mode.add_argument("--random", action="store_true", help="new random PIN for each thermometer")
+    pin_mode.add_argument("--disable", action="store_true", help="remove the PIN (000000)")
     s = sub.add_parser("config"); s.add_argument("address")
     s.add_argument("--adv-type", choices=list(ADV_TYPES))
     s.add_argument("--adv-interval-ms", type=float)
@@ -1084,7 +1128,7 @@ def main():
     s.add_argument("--show-battery", type=tf); s.add_argument("--encrypted", type=tf)
     s.add_argument("--smiley", type=int)
     args = p.parse_args()
-    asyncio.run({"scan": cmd_scan, "info": cmd_info, "flash": cmd_flash, "config": cmd_config, "batch": cmd_batch, "list": cmd_list, "config-all": cmd_config_all, "identify": cmd_identify, "name": cmd_name, "raw": cmd_raw, "macs": cmd_macs}[args.cmd](args))
+    asyncio.run({"scan": cmd_scan, "info": cmd_info, "flash": cmd_flash, "config": cmd_config, "batch": cmd_batch, "list": cmd_list, "config-all": cmd_config_all, "identify": cmd_identify, "name": cmd_name, "raw": cmd_raw, "macs": cmd_macs, "pin": cmd_pin}[args.cmd](args))
 
 
 if __name__ == "__main__":
