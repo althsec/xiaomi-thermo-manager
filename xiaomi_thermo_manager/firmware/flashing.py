@@ -8,12 +8,14 @@ takes two passes: (1) the signed original 0159c, after which the device reboots 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
 from xiaomi_thermo_manager.activity_log import log
 from xiaomi_thermo_manager.bluetooth.connection import connect, disconnect_quietly
 from xiaomi_thermo_manager.bluetooth.device_information import DeviceInformation, read_device_information
+from xiaomi_thermo_manager.firmware.integrity import read_verified_firmware
 from xiaomi_thermo_manager.firmware.ota import run_ota
 from xiaomi_thermo_manager.firmware.signature import append_xiaomi_signature
 from xiaomi_thermo_manager.firmware.telink_image import validate_telink_image
@@ -26,6 +28,7 @@ from xiaomi_thermo_manager.fleet.history import (
     record_event,
 )
 from xiaomi_thermo_manager.paths import SIGNED_ORIGINAL_FIRMWARE, XIAOMI_SIGNATURE_BLOCK
+from xiaomi_thermo_manager.safe_text import quoted
 from xiaomi_thermo_manager.xiaomi.mi_auth import MiAuthSession
 
 STOCK_THERMOMETER_NAME = "LYWSD03MMC"
@@ -45,12 +48,20 @@ class FlashingError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class FlashSafety:
+    """Both checks are on unless the user explicitly overrides one for a thermometer or a self-built image."""
+
+    allow_unknown_hardware: bool = False
+    allow_unverified_firmware: bool = False
+
+
 def check_hardware(information: DeviceInformation, *, allow_unknown_hardware: bool) -> None:
     if not (information.name or "").startswith(STOCK_THERMOMETER_NAME):
         return
     family = information.hardware_family
     if family not in KNOWN_HARDWARE_REVISIONS:
-        message = f"unknown hardware revision '{information.hardware_revision}'"
+        message = f"unknown hardware revision {quoted(information.hardware_revision)}"
         if not allow_unknown_hardware:
             raise FlashingError(message + " - not flashing (use --force-hw if you know what you are doing)")
         log(f"  WARNING: {message}, continuing (--force-hw)")
@@ -62,17 +73,24 @@ def needs_signed_update(information: DeviceInformation) -> bool:
     return (information.firmware_revision or "").startswith(SIGNED_STOCK_FIRMWARE_PREFIX)
 
 
+def describe_device(information: DeviceInformation) -> str:
+    return (
+        f"name={quoted(information.name)} fw={quoted(information.firmware_revision)} "
+        f"hw={quoted(information.hardware_revision)} ota={information.has_ota_service} "
+        f"mi={information.has_mi_service} pvvx={information.runs_pvvx}"
+    )
+
+
 async def flash_thermometer(
     address: str,
     pvvx_firmware: Path,
     token: str | None,
     mac: str | None = None,
-    *,
-    allow_unknown_hardware: bool = False,
+    safety: FlashSafety | None = None,
 ) -> FlashOutcome:
     """Runs both stages when needed; the second pass reconnects after the device rebooted."""
     while True:
-        outcome = await flash_pass(address, pvvx_firmware, token, mac, allow_unknown_hardware=allow_unknown_hardware)
+        outcome = await flash_pass(address, pvvx_firmware, token, mac, safety or FlashSafety())
         if outcome is not None:
             return outcome
         log(f"stage 1 done, waiting {REBOOT_BETWEEN_STAGES_SECONDS:.0f}s for reboot before stage 2...")
@@ -81,31 +99,31 @@ async def flash_thermometer(
 
 
 async def flash_pass(
-    address: str, pvvx_firmware: Path, token: str | None, mac: str | None, *, allow_unknown_hardware: bool
+    address: str, pvvx_firmware: Path, token: str | None, mac: str | None, safety: FlashSafety
 ) -> FlashOutcome | None:
     """One connection, one OTA. Returns None after stage 1 (another pass is needed)."""
-    image = pvvx_firmware.read_bytes()
+    image = read_verified_firmware(pvvx_firmware, allow_unverified=safety.allow_unverified_firmware)
     validate_telink_image(image)
     client = await connect(address)
     try:
         information = await read_device_information(client, getattr(client, "name", None))
-        log(f"device: {information}")
+        log(f"device: {describe_device(information)}")
         if information.runs_pvvx:
             log("already running custom firmware - skipping flash")
             return FlashOutcome.ALREADY_PVVX
         if not information.has_ota_service:
             raise FlashingError("no Telink OTA service on this device")
-        check_hardware(information, allow_unknown_hardware=allow_unknown_hardware)
+        check_hardware(information, allow_unknown_hardware=safety.allow_unknown_hardware)
         is_stage_one = False
         if needs_signed_update(information):
             if not token:
                 raise FlashingError("stock fw 2.1.1_xxxx: needs cloud token (add device in Mi Home first)")
             is_stage_one = not finished_stage_one(address, mac)
             if is_stage_one:
-                image = SIGNED_ORIGINAL_FIRMWARE.read_bytes()
+                image = read_verified_firmware(SIGNED_ORIGINAL_FIRMWARE)
                 log(f"stage 1/2: flashing signed original 0159c ({len(image)} bytes)")
             else:
-                image = append_xiaomi_signature(image, XIAOMI_SIGNATURE_BLOCK.read_bytes())
+                image = append_xiaomi_signature(image, read_verified_firmware(XIAOMI_SIGNATURE_BLOCK))
                 log(f"stage 2/2: pvvx with signature appended, OTA image {len(image)} bytes")
             session = MiAuthSession(client, token=bytes.fromhex(token))
             await session.start()

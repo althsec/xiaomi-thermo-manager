@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
@@ -22,6 +23,8 @@ XIAOMI_MAC_OFFSET = 5
 XIAOMI_MAC_LENGTH = 6
 MAC_SEPARATOR = ":"
 MAC_TEXT_LENGTH = 17
+# Phones and laptops nearby rotate random addresses all the time; remember only the most recent ones.
+DEVICE_CACHE_LIMIT = 256
 
 
 class AdvertKind(Enum):
@@ -84,11 +87,15 @@ def advert_kinds(advertisement: AdvertisementData) -> frozenset[AdvertKind]:
 class DeviceCache:
     """Devices seen in the latest scans; connecting to a cached device skips a fresh discovery."""
 
-    def __init__(self) -> None:
-        self.devices: dict[str, BLEDevice] = {}
+    def __init__(self, limit: int = DEVICE_CACHE_LIMIT) -> None:
+        self.devices: OrderedDict[str, BLEDevice] = OrderedDict()
+        self.limit = limit
 
     def remember(self, device: BLEDevice) -> None:
         self.devices[device.address] = device
+        self.devices.move_to_end(device.address)
+        while len(self.devices) > self.limit:
+            self.devices.popitem(last=False)
 
     def get(self, address: str) -> BLEDevice | None:
         return self.devices.get(address)

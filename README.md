@@ -11,7 +11,7 @@ from a Mac, for a whole batch at once:
 ## Setup
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # + requirements-dev.txt for tests
-./firmware/download.sh                  # pvvx + signed original firmware (from pvvx repo)
+./firmware/download.sh                  # pinned pvvx release, SHA-256 checked (see SECURITY.md)
 .venv/bin/python -m xiaomi_thermo_manager.cli cloud login   # once: scan the QR with the Mi Home app
 ```
 The Xiaomi session (passToken, not the password) is stored in the OS keyring
@@ -26,32 +26,43 @@ Live table of your thermometers (temperature, humidity, battery, signal from BTH
 `n` rename, `c` clear digits, `v` versions, `p` PIN, `Shift+P` show PINs, `f` flash new ones,
 `x` Xiaomi QR login, `l` EN/PL, `q` quit.
 
-### Connection PIN
-`p` sets a 6-digit PIN on the selected (or all) thermometers: a random one for each, one shared PIN,
-or removes it. With a PIN, pvvx accepts commands and firmware updates only from a host that paired
-with that PIN (LE Secure Connections passkey); BTHome readings for Home Assistant are not affected.
-PINs live in the OS keyring (service `xiaomi-thermo-manager-pin`, one entry per MAC); `Shift+P` shows them,
-masked until revealed. Setting or changing a PIN erases the thermometer's pairings, so each computer
-pairs again once, typing the PIN:
+### Connection PIN (on by default)
+Every thermometer gets **one shared 6-digit PIN that you choose** (trivial ones such as 123456 are refused). With
+it, pvvx accepts commands and firmware updates only from a computer paired with that PIN (LE Secure Connections);
+BTHome readings for Home Assistant are not affected. Without it, anyone in Bluetooth range could reflash or
+reconfigure the thermometers.
+
+- `f` / `./thermo batch` asks for the shared PIN before flashing anything and sets it on each new thermometer as
+  the last step. `p` / `./thermo pin --shared` puts it on thermometers you already have; `--new-shared` changes it.
+  A random PIN per thermometer and removing the PIN stay available (`--random`, `--disable`).
+- The PIN is kept in the OS keyring; `Shift+P` shows it (masked until you flip the switch). It is never printed
+  by the command line, never passed as an argument and never put on the clipboard - you type it yourself.
+- Each computer pairs once per thermometer, on its first connection (and again after a PIN change). If an
+  already-paired thermometer suddenly asks for pairing, the app stops and warns you: it may be another device
+  impersonating it to learn the PIN. If you removed the pairing yourself, use `p` → "pair again"
+  (`./thermo pin --forget-pairing`).
 
 | System | How the PIN gets typed |
 |---|---|
-| macOS | macOS shows a pairing dialog on the first connection (the app waits 90 s for it and puts that thermometer's PIN on the clipboard if macOS asks - paste it with Cmd+V; what you had copied before is put back afterwards). If it fails, remove the thermometer in System Settings → Bluetooth and try again. |
+| macOS | macOS shows a pairing dialog on the first connection - type the PIN. If it fails, remove the thermometer in System Settings → Bluetooth and choose "pair again". |
 | Windows | Windows does **not** ask by itself. Pair once in Settings → Bluetooth & devices → Add device → Bluetooth, pick the thermometer and type its PIN (remove an old entry first). |
 | Linux (desktop) | GNOME/KDE Bluetooth shows a PIN prompt on the first connection. |
-| Linux (no desktop) | Pair once in `bluetoothctl`: `remove <MAC>`, `scan on`, `pair <MAC>`, type the PIN, `trust <MAC>`. The keyring needs a Secret Service (gnome-keyring or KWallet). |
+| Linux (no desktop) | Pair once in `bluetoothctl`: `remove <MAC>`, `scan on`, `pair <MAC>`, type the PIN, `trust <MAC>`. |
 
-**A lost PIN can only be cleared with a wired (UART) flasher.** CLI: `./thermo pin --random | --disable`
-(never prints the PIN).
+**A lost PIN can only be cleared with a wired (UART) flasher.** One PIN for all is a trade-off: whoever learns it
+can pair with every thermometer. What the PIN does and does not protect against: [SECURITY.md](SECURITY.md).
 
 ### Platforms
 - **macOS** – Bluetooth works only from Terminal.app (it holds the permission); the app
   relaunches itself there. Device addresses are CoreBluetooth UUIDs, MACs are read from the devices.
 - **Linux** – BlueZ; run as a user in the `bluetooth` group. Addresses are real MACs.
-  The keyring needs a Secret Service (GNOME Keyring/KWallet) or e.g. `keyrings.alt`.
+  The keyring needs a Secret Service (GNOME Keyring/KWallet); plain-file backends such as `keyrings.alt` are
+  refused, because the keyring holds the Xiaomi session and the PINs.
 - **Windows 10/11** – `py -m venv .venv`, `.venv\Scripts\pip install -r requirements.txt`,
   `.venv\Scripts\python -m xiaomi_thermo_manager`. The `thermo`/`run.sh`/`*.command` helpers are macOS-only.
 - `my_devices.json` is per machine (macOS UUIDs vs MACs); devices are matched by MAC too.
+- **Moving to another computer or system:** copy `my_devices.json` and `config.json` (not `pairing.json`), run
+  the Xiaomi QR login again (the session stays in the old keyring), and pair each thermometer once with the PIN.
 
 ### Hardware / firmware
 All LYWSD03MMC revisions known to pvvx (B1.4, B1.5, B1.6, B1.7, B1.9, B2.0, B1.1-2025) get the same
@@ -71,8 +82,10 @@ activation. Unknown HW revisions are refused unless `batch --force-hw`.
 Per-thermometer settings go to `per_device` in `config.json`, keyed by name:
 `"per_device": {"Temp Kuchnia": {"adv_interval_ms": 10000}}`.
 
-Files: `my_devices.json` – allowlist of own devices (nothing else is ever touched),
-`devices.jsonl` – event log, `logs/` – run logs, `secrets/` – cloud device cache (gitignored).
+Files: `my_devices.json` – allowlist of own devices (commands refuse anything else; flashing also requires the MAC
+to be in your Mi Home), `devices.jsonl` – event log, `logs/` – run logs, `pairing.json` – which thermometers this
+computer has paired with. All gitignored and readable by your user only. Mi tokens and bindkeys are never written
+to disk (older versions left them in `secrets/cloud_devices.json`; that file is deleted automatically).
 
 ## Code layout
 Everything lives in the `xiaomi_thermo_manager` package. Start the app with `python -m xiaomi_thermo_manager`, the command line with `python -m xiaomi_thermo_manager.cli`.

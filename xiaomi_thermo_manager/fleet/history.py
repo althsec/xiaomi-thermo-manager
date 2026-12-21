@@ -7,6 +7,7 @@ import time
 from typing import cast
 
 from xiaomi_thermo_manager.paths import HISTORY_FILE
+from xiaomi_thermo_manager.private_files import append_private_line, read_text
 
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 EVENT_STAGE1_DONE = "stage1_0159c"
@@ -20,14 +21,13 @@ EVENT_PIN = "pin"
 
 def record_event(event: str, **fields: object) -> None:
     entry = {**fields, "event": event, "ts": time.strftime(TIMESTAMP_FORMAT)}
-    with HISTORY_FILE.open("a") as history:
-        history.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    append_private_line(HISTORY_FILE, json.dumps(entry, ensure_ascii=False))
 
 
 def read_events() -> list[dict[str, object]]:
     if not HISTORY_FILE.exists():
         return []
-    return [cast(dict[str, object], json.loads(line)) for line in HISTORY_FILE.read_text().splitlines() if line.strip()]
+    return [cast(dict[str, object], json.loads(line)) for line in read_text(HISTORY_FILE).splitlines() if line.strip()]
 
 
 def finished_stage_one(address: str, mac: str | None) -> bool:

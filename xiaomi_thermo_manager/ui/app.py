@@ -38,12 +38,12 @@ from xiaomi_thermo_manager.fleet.operations import (
     is_pin_protected,
     run_on_each,
 )
+from xiaomi_thermo_manager.fleet.pairing_state import forget_pairing
 from xiaomi_thermo_manager.fleet.provisioning import ProvisioningRequest, provision_new_thermometers
 from xiaomi_thermo_manager.fleet.registry import (
     FIRMWARE_PVVX,
     FIRMWARE_XIAOMI,
     OwnedDevice,
-    is_owned,
     load_owned_devices,
     remember_name,
 )
@@ -55,12 +55,22 @@ from xiaomi_thermo_manager.fleet.settings_file import (
     store_settings,
 )
 from xiaomi_thermo_manager.host_system import current_host_system
-from xiaomi_thermo_manager.paths import APP_LOG_FILE, LAUNCHER_SCRIPT, PVVX_FIRMWARE, SMOKE_TEST_REPORT
+from xiaomi_thermo_manager.paths import APP_LOG_FILE, LAUNCHER_SCRIPT, LOGS_DIR, PVVX_FIRMWARE, SMOKE_TEST_REPORT
+from xiaomi_thermo_manager.private_files import append_private_line, ensure_private_directory, write_private_text
 from xiaomi_thermo_manager.pvvx.bthome import parse_bthome
 from xiaomi_thermo_manager.pvvx.config import apply_settings, read_config
 from xiaomi_thermo_manager.pvvx.display import SHOW_UNTIL_CLEARED, clear_number, show_number
 from xiaomi_thermo_manager.pvvx.identity import set_name
-from xiaomi_thermo_manager.pvvx.pin import DISABLED_PIN, PinVault, SetPinOutcome, change_pin_on_device, generate_pin
+from xiaomi_thermo_manager.pvvx.pin import (
+    DISABLED_PIN,
+    FleetPin,
+    PinStatus,
+    PinVault,
+    SetPinOutcome,
+    change_pin_on_device,
+    generate_pin,
+)
+from xiaomi_thermo_manager.safe_text import clean, error_text, printable
 from xiaomi_thermo_manager.ui.i18n import TRANSLATIONS, load_language, save_language
 from xiaomi_thermo_manager.ui.live_readings import (
     FRESH_READING_SECONDS,
@@ -72,12 +82,12 @@ from xiaomi_thermo_manager.ui.screens import (
     ConfirmScreen,
     NameRow,
     NamesScreen,
+    PinChoice,
     PinMode,
     PinRevealRow,
     PinRevealScreen,
     PinScreen,
     SettingsScreen,
-    pin_cell,
 )
 from xiaomi_thermo_manager.xiaomi.cloud import QrLoginPrompt, XiaomiCloud
 
@@ -95,6 +105,13 @@ DEFAULT_NAME_PREFIX = "Temp "
 SMOKE_CONFIG_SETTLE_SECONDS = 15
 PIN_HINT_SECONDS = 15
 PIN_AFTER_SECONDS = 20
+PIN_STATUS_REFRESH_SECONDS = 15.0
+PIN_STATUS_STYLES = {
+    PinStatus.ENABLED: "bold green",
+    PinStatus.DISABLED: "dim",
+    PinStatus.UNCONFIRMED: "bold yellow",
+    PinStatus.UNKNOWN: "dim",
+}
 MACOS = "darwin"
 APPLE_TERMINAL = "Apple_Terminal"
 
@@ -133,6 +150,12 @@ class ThermometerApp(App[None]):
         self.language = load_language()
         self.live: dict[str, LiveReading] = {}
         self.stock_seen_at: dict[str, float] = {}
+        # Kept in memory and refreshed once a second: adverts arrive many times per second and must not each
+        # read my_devices.json (or the keyring) from disk.
+        self.owned: dict[str, OwnedDevice] = {}
+        self.owned_macs: set[str] = set()
+        self.pin_statuses: dict[str, PinStatus] = {}
+        self.pin_statuses_read_at = 0.0
         self.selected: set[str] = set()
         self.scanner: BleakScanner | None = None
         self.busy = False
@@ -169,8 +192,9 @@ class ThermometerApp(App[None]):
             }
             await self.run_on_targets(self.targets(), self.apply_saved_settings)
             await asyncio.sleep(SMOKE_CONFIG_SETTLE_SECONDS)
-        SMOKE_TEST_REPORT.parent.mkdir(exist_ok=True)
-        SMOKE_TEST_REPORT.write_text(
+        ensure_private_directory(LOGS_DIR)
+        write_private_text(
+            SMOKE_TEST_REPORT,
             json.dumps(
                 {
                     "live": {address: asdict(reading) for address, reading in self.live.items()},
@@ -181,7 +205,7 @@ class ThermometerApp(App[None]):
                 indent=1,
                 ensure_ascii=False,
                 default=str,
-            )
+            ),
         )
         await self.action_quit()
 
@@ -197,12 +221,11 @@ class ThermometerApp(App[None]):
         self.refresh_rows()
 
     def log_line(self, message: str) -> None:
-        line = f"{time.strftime(TIMESTAMP_FORMAT)} {message}"
+        line = f"{time.strftime(TIMESTAMP_FORMAT)} {printable(message)}"
         self.query_one("#log", RichLog).write(line)
-        # Kept on disk so a run can be looked at afterwards; nothing secret is ever logged.
-        APP_LOG_FILE.parent.mkdir(exist_ok=True)
-        with APP_LOG_FILE.open("a") as app_log:
-            app_log.write(time.strftime(LOG_DATE_FORMAT) + " " + line + "\n")
+        # Kept on disk (readable by this user only) so a run can be looked at afterwards; no secret is ever logged.
+        ensure_private_directory(LOGS_DIR)
+        append_private_line(APP_LOG_FILE, time.strftime(LOG_DATE_FORMAT) + " " + line)
 
     # ---- live scanning -------------------------------------------------------------------
     def on_advertisement(self, device: BLEDevice, advertisement: AdvertisementData) -> None:
@@ -210,10 +233,10 @@ class ThermometerApp(App[None]):
         result = scan_result_from(device, advertisement, None)
         if result is not None and result.is_stock_xiaomi:
             self.stock_seen_at[device.address] = time.time()
-        if not is_owned(device.address):
+        if device.address not in self.owned and device.address.upper() not in self.owned_macs:
             return
         reading = self.live.setdefault(device.address, LiveReading())
-        reading.name = advertisement.local_name or reading.name
+        reading.name = clean(advertisement.local_name) or reading.name
         reading.rssi = advertisement.rssi
         reading.seen_at = time.time()
         bthome_payload = (advertisement.service_data or {}).get(BTHOME_ADVERT_SERVICE)
@@ -270,7 +293,7 @@ class ThermometerApp(App[None]):
         is_selected = address in self.selected
         return {
             "sel": Text("●" if is_selected else "○", style="bold yellow" if is_selected else "dim"),
-            "name": Text(device.name, style="bold " + dim),
+            "name": Text(clean(device.name), style="bold " + dim),
             "temp": Text(f"{temperature:.1f} °C" if temperature is not None else "-", style=temperature_style),
             "hum": Text(
                 f"{reading.humidity_percent:.0f} %" if reading.humidity_percent is not None else "-", style=dim
@@ -280,10 +303,10 @@ class ThermometerApp(App[None]):
                 style="red" if battery is not None and battery < LOW_BATTERY_PERCENT else dim,
             ),
             "rssi": Text(f"{reading.rssi} dBm" if reading.rssi is not None else "-", style=dim),
-            "hw": Text(device.hardware or "?", style="" if device.hardware else "dim"),
+            "hw": Text(clean(device.hardware) or "?", style="" if device.hardware else "dim"),
             "fw": self.firmware_cell(device, reading),
-            "ver": Text(device.version or "?", style="" if device.version else "dim"),
-            "pin": pin_cell(self.texts, device.mac),
+            "ver": Text(clean(device.version) or "?", style="" if device.version else "dim"),
+            "pin": self.pin_cell(device.mac),
             "mac": Text(device.mac or "?", style="dim"),
             "seen": Text(
                 self.texts["ago"].format(s=int(now - reading.seen_at))
@@ -293,10 +316,27 @@ class ThermometerApp(App[None]):
             ),
         }
 
+    def pin_cell(self, mac: str | None) -> Text:
+        status = self.pin_statuses.get(mac, PinStatus.UNKNOWN) if mac else PinStatus.UNKNOWN
+        return Text(self.texts["pin_" + status.value], style=PIN_STATUS_STYLES[status])
+
+    def refresh_pin_statuses(self, now: float, *, force: bool = False) -> None:
+        if not force and now - self.pin_statuses_read_at < PIN_STATUS_REFRESH_SECONDS:
+            return
+        vault = PinVault()
+        self.pin_statuses = {device.mac: vault.status(device.mac) for device in self.owned.values() if device.mac}
+        self.pin_statuses_read_at = now
+
     def refresh_rows(self) -> None:
         table = self.query_one("#table", DataTable)
         now = time.time()
         owned = load_owned_devices()
+        self.owned = owned
+        self.owned_macs = {device.mac.upper() for device in owned.values() if device.mac}
+        self.stock_seen_at = {
+            address: seen_at for address, seen_at in self.stock_seen_at.items() if now - seen_at < FRESH_READING_SECONDS
+        }
+        self.refresh_pin_statuses(now)
         for address, device in owned.items():
             if address not in table.rows:
                 table.add_row(*["" for _ in COLUMNS], key=address)
@@ -340,17 +380,19 @@ class ThermometerApp(App[None]):
         elif selection.out_of_range_names:
             self.notify(
                 self.texts["targets_out_of_range"].format(
-                    names=", ".join(selection.out_of_range_names),
+                    names=", ".join(clean(name) for name in selection.out_of_range_names),
                     minutes=TARGET_SEEN_WITHIN_SECONDS // SECONDS_PER_MINUTE,
                 ),
                 severity="warning",
                 timeout=PROBLEM_NOTICE_SECONDS,
+                markup=False,
             )
-        protected = [target.name for target in targets if is_pin_protected(target.address)]
+        protected = [clean(target.name) for target in targets if is_pin_protected(target.address)]
         if protected:
             self.notify(
                 self.texts["pin_pairing_hint_" + current_host_system().value].format(names=", ".join(protected)),
                 timeout=PIN_HINT_SECONDS,
+                markup=False,
             )
         return targets
 
@@ -370,10 +412,11 @@ class ThermometerApp(App[None]):
             await operation
             self.log_line(self.texts["done"])
         except (SystemExit, Exception) as error:
-            self.log_line(f"! {type(error).__name__}: {error}")
+            self.log_line(f"! {error_text(error)}")
         finally:
             self.busy = False
             await self.start_scanner()
+            self.refresh_pin_statuses(time.time(), force=True)
             self.build_table()
 
     async def run_on_targets(self, targets: list[Target], action: DeviceAction) -> None:
@@ -384,12 +427,13 @@ class ThermometerApp(App[None]):
             results.extend(await run_on_each(targets, action))
 
         await self.run_operation(collect())
-        problems = [result.name for result in results if result.status != OperationStatus.DONE]
+        problems = [clean(result.name) for result in results if result.status != OperationStatus.DONE]
         if problems:
             self.notify(
                 self.texts["operation_problems"].format(names=", ".join(problems)),
                 severity="error",
                 timeout=PROBLEM_NOTICE_SECONDS,
+                markup=False,
             )
 
     def is_busy(self) -> bool:
@@ -505,12 +549,32 @@ class ThermometerApp(App[None]):
             # run_on_each reads and stores hardware/firmware of every device it connects to.
             await self.run_on_targets(targets, self.describe_versions)
 
+    async def choose_shared_pin(self, choice: PinChoice) -> int | None:
+        """Saves a newly typed shared PIN before any thermometer gets it, so it can never exist only on devices."""
+        if choice.new_shared_pin is not None:
+            FleetPin().save(choice.new_shared_pin)
+            self.log_line(self.texts["pin_shared_saved"])
+            return choice.new_shared_pin
+        return FleetPin().load()
+
     @work(exclusive=True, group="operation")
     async def action_pin(self) -> None:
         if self.is_busy():
             return
         choice = await self.push_screen_wait(PinScreen(self.texts, self.who()))
         if not choice:
+            return
+        if choice.mode == PinMode.FORGET_PAIRING:
+            owned = load_owned_devices()
+            addresses = [address for address in (self.selected or set(owned)) if address in owned]
+            for address in addresses:
+                forget_pairing(address)
+            names = ", ".join(clean(owned[address].name) for address in addresses)
+            self.notify(self.texts["pin_forgotten"].format(names=names), timeout=PIN_AFTER_SECONDS, markup=False)
+            return
+        shared_pin = await self.choose_shared_pin(choice) if choice.mode == PinMode.SHARED else None
+        if choice.mode == PinMode.SHARED and shared_pin is None:
+            self.notify(self.texts["pin_invalid"], severity="error")
             return
         targets = self.targets()
         if not targets:
@@ -531,11 +595,12 @@ class ThermometerApp(App[None]):
             match choice.mode:
                 case PinMode.DISABLE:
                     new_pin = DISABLED_PIN
-                case PinMode.SHARED if choice.shared_pin is not None:
-                    new_pin = choice.shared_pin
+                case PinMode.SHARED if shared_pin is not None:
+                    new_pin = shared_pin
                 case _:
                     new_pin = generate_pin()
             outcome = await change_pin_on_device(client, PinVault(), device.mac, new_pin)
+            forget_pairing(target.address)  # pvvx erases its pairings when the PIN changes
             record_event(
                 EVENT_PIN,
                 address=target.address,
@@ -559,9 +624,16 @@ class ThermometerApp(App[None]):
         ]
         self.push_screen(PinRevealScreen(self.texts, rows))
 
+    async def shared_pin_ready(self) -> bool:
+        """New thermometers get the shared PIN right after flashing, so it has to exist before flashing."""
+        if FleetPin().load() is not None:
+            return True
+        choice = await self.push_screen_wait(PinScreen(self.texts, self.who(), only_shared=True))
+        return bool(choice and await self.choose_shared_pin(choice) is not None)
+
     @work(exclusive=True, group="operation")
     async def action_flash(self) -> None:
-        if self.is_busy():
+        if self.is_busy() or not await self.shared_pin_ready():
             return
         prefix = await self.push_screen_wait(
             ConfirmScreen(self.texts, self.texts["flash_title"], self.texts["flash_text"], DEFAULT_NAME_PREFIX)
@@ -603,7 +675,7 @@ class ThermometerApp(App[None]):
             devices = await asyncio.to_thread(XiaomiCloud().ble_devices)
             self.log_line(f"Mi Home: {len(devices)} BLE")
         except Exception as error:
-            self.log_line(f"! {type(error).__name__}: {error}")
+            self.log_line(f"! {error_text(error)}")
         finally:
             self.busy = False
 

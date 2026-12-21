@@ -1,24 +1,36 @@
 #!/bin/zsh
-# Run a command-line command through Terminal.app (the app that holds the macOS Bluetooth
-# permission), wait for it to finish and print its log. Usage: ./thermo <command> [args...]
+# Run a command-line command through Terminal.app (the app that holds the macOS Bluetooth permission), wait for
+# it to finish and print its log. Usage: ./thermo <command> [args...]
 # Example: ./thermo batch    ./thermo identify    ./thermo name 1="Temp Sypialnia"
-set -e
+#
+# The command runs in a Terminal window, so anything that must be typed by a person (the shared PIN, a
+# confirmation) is typed there and never passes through this script or its log. The exit code comes from a
+# separate status file, not from text in the log (device names end up in the log and are not trusted).
+set -eu
+umask 077
 DIR="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$DIR/logs"
-CMDFILE="$(mktemp -t thermo).command"
+chmod 700 "$DIR/logs"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/thermo.XXXXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+CMDFILE="$WORK/run.command"
 {
-  echo '#!/bin/zsh'
+  print -r -- '#!/bin/zsh'
   printf '%q ' "$DIR/run.sh" "$@"
-  echo
-  echo 'exit'
+  print
+  print -r -- 'exit'
 } > "$CMDFILE"
-chmod +x "$CMDFILE"
-rm -f "$DIR/logs/last.log"
+chmod 700 "$CMDFILE"
+rm -f "$DIR/logs/last.log" "$DIR/logs/last.status"
 open -a Terminal "$CMDFILE"
 # wait up to 30 min for the run to finish
 for i in {1..1800}; do
   sleep 1
-  grep -q '^EXIT=' "$DIR/logs/last.log" 2>/dev/null && break
+  [[ -f "$DIR/logs/last.status" ]] && break
 done
-cat "$DIR/logs/last.log"
-rm -f "$CMDFILE"
+cat "$DIR/logs/last.log" 2>/dev/null || true
+if [[ -f "$DIR/logs/last.status" ]]; then
+  print -r -- "thermo: exit code $(<"$DIR/logs/last.status")"
+else
+  print -r -- "thermo: still running after 30 min - see the Terminal window"
+fi

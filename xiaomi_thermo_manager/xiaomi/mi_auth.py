@@ -9,6 +9,10 @@ Two characteristics carry the protocol:
 Registration ("activation") binds the device to a fresh key pair through ECDH and yields the
 token used for every later login. Thermometers with stock firmware 2.1.1_xxxx refuse local
 registration; for them the token comes from the Xiaomi cloud and only login is run here.
+
+Login is mutual: the device proves it knows the token before the host sends its own proof. Unlike
+TelinkMiFlasher (which only logs a mismatch on one path), a device that fails its proof ends the login on
+both paths - it is not the thermometer from the user's Mi Home account, or the token is wrong.
 """
 
 from __future__ import annotations
@@ -95,6 +99,10 @@ PLACEHOLDER_DEVICE_ID_SUFFIX = b"g00"
 PLACEHOLDER_RANDOM_LENGTH = 6
 PLACEHOLDER_ALPHABET = string.ascii_letters + string.digits
 STEP_PAUSE_SECONDS = 0.25
+
+
+class DeviceAuthenticationError(RuntimeError):
+    pass
 
 
 class Mode(Enum):
@@ -360,8 +368,18 @@ class MiAuthSession:
         self.expected_device_info = hmac.new(keys[DEVICE_INFO_KEY_SLICE], reversed_salt, hashlib.sha256).hexdigest()
         self.host_info = hmac.new(keys[HOST_INFO_KEY_SLICE], salt, hashlib.sha256).hexdigest()
 
-    def report_info_mismatch(self) -> None:
-        log("  device info mismatch (wrong token?)")
+    def device_proof_is_valid(self) -> bool:
+        return hmac.compare_digest(self.expected_device_info, self.received_device_info)
+
+    async def reject_device(self) -> None:
+        """Stop before sending the host's proof: never continue with a device that failed its own."""
+        log("  the device failed the Mi login check (wrong token, or not the thermometer from your Mi Home) - stopping")
+        self.step = LoginStep.IDLE
+        await self.send_data(ALL_FRAMES_RECEIVED)
+        if not self.finished.done():
+            self.finished.set_exception(
+                DeviceAuthenticationError("device could not prove it knows the Mi token - not flashing it")
+            )
 
     async def on_login_data(self, message: str) -> None:
         """Older firmware sends its random and info in two frames each; newer firmware in one compact frame."""
@@ -390,8 +408,9 @@ class MiAuthSession:
             case LoginStep.DEVICE_INFO_FIRST_HALF if header == SECOND_FRAME:
                 self.step = LoginStep.DEVICE_INFO_RECEIVED
                 self.received_device_info += payload
-                if self.expected_device_info != self.received_device_info:
-                    self.report_info_mismatch()
+                if not self.device_proof_is_valid():
+                    await self.reject_device()
+                    return
                 await self.send_data(ALL_FRAMES_RECEIVED)
                 await self.send_data(ANNOUNCE_HOST_INFO)
             case LoginStep.DEVICE_INFO_RECEIVED if message == RECEIVER_READY:
@@ -422,9 +441,7 @@ class MiAuthSession:
         self.step = LoginStep.COMPACT_INFO_RECEIVED
         self.received_device_info = device_info
         await self.send_data(COMPACT_TRANSFER_RECEIVED)
-        if self.expected_device_info == self.received_device_info:
+        if self.device_proof_is_valid():
             await self.send_data(ANNOUNCE_HOST_INFO_COMPACT)
         else:
-            self.report_info_mismatch()
-            self.step = LoginStep.IDLE
-            await self.send_data(ALL_FRAMES_RECEIVED)
+            await self.reject_device()
