@@ -1,4 +1,9 @@
-"""The allowlist of the user's own thermometers (my_devices.json). Nothing outside it is ever connected to."""
+"""The allowlist of the user's own thermometers (my_devices.json).
+
+Commands that change or read a thermometer only act on addresses (or MACs) listed here; flashing additionally
+requires the MAC to be in the user's Mi Home account. The file is per machine (macOS addresses are per-host
+UUIDs), private to the user and replaced atomically.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +12,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from xiaomi_thermo_manager.paths import OWNED_DEVICES_FILE
+from xiaomi_thermo_manager.private_files import read_text, write_private_text
 
 FIELD_NAME = "name"
 FIELD_MAC = "mac"
@@ -31,7 +37,7 @@ class OwnedDevice:
 def load_raw() -> dict[str, dict[str, str]]:
     if not OWNED_DEVICES_FILE.exists():
         return {}
-    return cast(dict[str, dict[str, str]], json.loads(OWNED_DEVICES_FILE.read_text()))
+    return cast(dict[str, dict[str, str]], json.loads(read_text(OWNED_DEVICES_FILE)))
 
 
 def load_owned_devices() -> dict[str, OwnedDevice]:
@@ -59,7 +65,7 @@ def is_owned(address: str, owned: dict[str, OwnedDevice] | None = None) -> bool:
 def update_owned_device(address: str, **fields: str | None) -> None:
     devices = load_raw()
     devices.setdefault(address, {}).update({key: value for key, value in fields.items() if value})
-    OWNED_DEVICES_FILE.write_text(json.dumps(devices, indent=JSON_INDENT, ensure_ascii=False))
+    write_private_text(OWNED_DEVICES_FILE, json.dumps(devices, indent=JSON_INDENT, ensure_ascii=False))
 
 
 def remember_name(address: str, name: str) -> None:

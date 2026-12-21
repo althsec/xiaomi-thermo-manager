@@ -8,6 +8,7 @@ import os
 from enum import Enum
 
 from xiaomi_thermo_manager.paths import UI_PREFERENCES_FILE
+from xiaomi_thermo_manager.private_files import read_text, write_private_text
 
 LANGUAGE_KEY = "lang"
 POLISH_LOCALE_PREFIX = "pl"
@@ -44,15 +45,29 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "pin_title": "Connection PIN for: {who}",
         "pin_mode": "What to do",
         "pin_mode_random": "Random PIN, different for each",
-        "pin_mode_shared": "One PIN for all selected",
+        "pin_mode_shared": "One shared PIN for all (recommended)",
         "pin_mode_disable": "Remove the PIN",
-        "pin_input": "PIN (6 digits)",
+        "pin_mode_forget": "Pair again (I removed the pairing in the system settings)",
+        "pin_set_first": "Choose the shared PIN first - new thermometers get it right after flashing",
+        "pin_input": "New shared PIN",
+        "pin_repeat": "Repeat it",
+        "pin_keep_saved": "Leave both fields empty to put the saved shared PIN on them.",
+        "pin_rules": "6 digits you can remember - not a run (123456), not one digit (111111), not a repeat (121212). "
+        "A birthday is easy to guess too.",
         "pin_warning": "Without the PIN nobody can connect (change settings, name, firmware). Readings for Home "
         "Assistant keep working.\n"
-        "PINs are stored in the Keychain - Shift+P shows them. The first connection afterwards makes macOS ask for the "
-        "PIN once.\n"
+        "The PIN is stored in the Keychain - Shift+P shows it. Each computer asks for it once, at its first "
+        "connection; you type it yourself. One PIN for all: whoever learns it can pair with every thermometer.\n"
         "A lost PIN can only be undone by opening the thermometer (wired flasher).",
         "pin_invalid": "The PIN must be exactly 6 digits, not 000000.",
+        "pin_mismatch": "The two PINs differ.",
+        "pin_weak_disables_pin": "000000 means 'no PIN'.",
+        "pin_weak_same_digits": "Too easy to guess: all digits are the same.",
+        "pin_weak_sequence": "Too easy to guess: digits in a row.",
+        "pin_weak_repeating": "Too easy to guess: a repeating pattern.",
+        "pin_weak_common": "Too easy to guess: one of the most common PINs.",
+        "pin_shared_saved": "Shared PIN saved in the Keychain.",
+        "pin_forgotten": "This computer will pair again with: {names} - the system asks for the PIN once.",
         "pin_no_mac": "no MAC known - press v first",
         "pin_outcome_saved": "PIN saved",
         "pin_outcome_unchanged": "PIN already set",
@@ -66,13 +81,14 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "typing its PIN (Shift+P). Remove the old entry first if it is there.",
         "pin_after_linux": "Done. On the next connection the desktop Bluetooth asks for the PIN once; without a "
         "desktop pair once with bluetoothctl (remove <MAC>, then pair <MAC>) - Shift+P shows the PINs.",
-        "pin_pairing_hint_macos": "{names}: PIN protected - when macOS asks for the pairing code, paste it with Cmd+V "
-        "(the app puts each thermometer's PIN on the clipboard while it waits).",
+        "pin_pairing_hint_macos": "{names}: PIN protected - if macOS asks for the pairing code, type your PIN (Shift+P "
+        "shows it). Only expected on this computer's first connection or after a PIN change - otherwise cancel.",
         "pin_pairing_hint_windows": "{names}: PIN protected - Windows will not ask by itself; pair it first in "
         "Settings → Bluetooth & devices → Add device with the PIN (Shift+P).",
         "pin_pairing_hint_linux": "{names}: PIN protected - type the PIN (Shift+P) when the system asks; without a "
         "desktop pair first: bluetoothctl, pair <MAC>.",
         "reveal_title": "PINs (Keychain)",
+        "reveal_shared": "Shared PIN",
         "reveal_show": "Show PINs",
         "reveal_previous": "previous: {pin}",
         "close": "Close",
@@ -136,14 +152,29 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "pin_title": "PIN połączenia dla: {who}",
         "pin_mode": "Co zrobić",
         "pin_mode_random": "Losowy PIN, inny dla każdego",
-        "pin_mode_shared": "Jeden PIN dla wszystkich wybranych",
+        "pin_mode_shared": "Jeden wspólny PIN dla wszystkich (zalecane)",
         "pin_mode_disable": "Usuń PIN",
-        "pin_input": "PIN (6 cyfr)",
+        "pin_mode_forget": "Sparuj ponownie (usunąłem parowanie w ustawieniach systemu)",
+        "pin_set_first": "Najpierw wybierz wspólny PIN - nowe termometry dostają go zaraz po flashowaniu",
+        "pin_input": "Nowy wspólny PIN",
+        "pin_repeat": "Powtórz go",
+        "pin_keep_saved": "Zostaw oba pola puste, żeby ustawić na nich zapisany wspólny PIN.",
+        "pin_rules": "6 cyfr do zapamiętania - nie ciąg (123456), nie jedna cyfra (111111), nie powtórka (121212). "
+        "Data urodzin też jest łatwa do zgadnięcia.",
         "pin_warning": "Bez PINu nikt się nie połączy (ustawienia, nazwa, firmware). Odczyty dla Home Assistanta "
         "działają dalej.\n"
-        "PINy trafiają do Pęku kluczy - Shift+P je pokazuje. Przy pierwszym połączeniu macOS raz poprosi o PIN.\n"
+        "PIN trafia do Pęku kluczy - Shift+P go pokazuje. Każdy komputer zapyta o niego raz, przy pierwszym "
+        "połączeniu; wpisujesz go sam. Jeden PIN dla wszystkich: kto go pozna, sparuje się z każdym termometrem.\n"
         "Zgubiony PIN da się cofnąć tylko rozkręcając termometr (flasher na kabelkach).",
         "pin_invalid": "PIN musi mieć dokładnie 6 cyfr i nie może być 000000.",
+        "pin_mismatch": "Wpisane PINy się różnią.",
+        "pin_weak_disables_pin": "000000 oznacza 'bez PINu'.",
+        "pin_weak_same_digits": "Za łatwy: same jednakowe cyfry.",
+        "pin_weak_sequence": "Za łatwy: cyfry po kolei.",
+        "pin_weak_repeating": "Za łatwy: powtarzający się wzór.",
+        "pin_weak_common": "Za łatwy: jeden z najczęstszych PINów.",
+        "pin_shared_saved": "Wspólny PIN zapisany w Pęku kluczy.",
+        "pin_forgotten": "Ten komputer sparuje się ponownie z: {names} - system raz zapyta o PIN.",
         "pin_no_mac": "nieznany MAC - najpierw v",
         "pin_outcome_saved": "PIN zapisany",
         "pin_outcome_unchanged": "PIN już był ustawiony",
@@ -157,13 +188,15 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
         "urządzenie, wpisując jego PIN (Shift+P). Jeśli jest stary wpis, najpierw go usuń.",
         "pin_after_linux": "Gotowe. Przy następnym połączeniu Bluetooth z pulpitu raz zapyta o PIN; bez pulpitu sparuj "
         "raz przez bluetoothctl (remove <MAC>, potem pair <MAC>) - Shift+P pokazuje PINy.",
-        "pin_pairing_hint_macos": "{names}: chronione PINem - gdy macOS zapyta o kod parowania, wklej go Cmd+V "
-        "(aplikacja na czas czekania kopiuje PIN danego termometru do schowka).",
+        "pin_pairing_hint_macos": "{names}: chronione PINem - jeśli macOS zapyta o kod parowania, wpisz swój PIN "
+        "(Shift+P go pokazuje). Tylko przy pierwszym połączeniu z tego komputera albo po zmianie PINu - "
+        "inaczej anuluj.",
         "pin_pairing_hint_windows": "{names}: chronione PINem - Windows sam nie zapyta; najpierw sparuj w Ustawieniach "
         "→ Bluetooth i urządzenia → Dodaj urządzenie, z PINem (Shift+P).",
         "pin_pairing_hint_linux": "{names}: chronione PINem - wpisz PIN (Shift+P), gdy system zapyta; bez pulpitu "
         "najpierw: bluetoothctl, pair <MAC>.",
         "reveal_title": "PINy (Pęk kluczy)",
+        "reveal_shared": "Wspólny PIN",
         "reveal_show": "Pokaż PINy",
         "reveal_previous": "poprzedni: {pin}",
         "close": "Zamknij",
@@ -210,11 +243,11 @@ TRANSLATIONS: dict[Language, dict[str, str]] = {
 
 def load_language() -> Language:
     try:
-        return Language(json.loads(UI_PREFERENCES_FILE.read_text())[LANGUAGE_KEY])
+        return Language(json.loads(read_text(UI_PREFERENCES_FILE))[LANGUAGE_KEY])
     except (OSError, ValueError, KeyError):
         system_locale = (os.environ.get("LANG") or locale.getlocale()[0] or "").lower()
         return Language.POLISH if system_locale.startswith(POLISH_LOCALE_PREFIX) else Language.ENGLISH
 
 
 def save_language(language: Language) -> None:
-    UI_PREFERENCES_FILE.write_text(json.dumps({LANGUAGE_KEY: language.value}))
+    write_private_text(UI_PREFERENCES_FILE, json.dumps({LANGUAGE_KEY: language.value}))

@@ -1,4 +1,8 @@
-"""Dialogs of the terminal app. Each one returns its result through dismiss(); None means cancelled."""
+"""Dialogs of the terminal app. Each one returns its result through dismiss(); None means cancelled.
+
+Names can come from devices or Mi Home, so they are always passed to widgets as rich Text (never parsed as
+markup - a name like "[/]" would otherwise crash the app or turn into a clickable action) and cleaned first.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +16,17 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, Switch
 
 from xiaomi_thermo_manager.pvvx.identity import MAX_NAME_BYTES, NAME_ENCODING
-from xiaomi_thermo_manager.pvvx.pin import DISABLED_PIN, PIN_DIGIT_COUNT, PinStatus, PinVault, format_pin, parse_pin
+from xiaomi_thermo_manager.pvvx.pin import (
+    DISABLED_PIN,
+    PIN_DIGIT_COUNT,
+    FleetPin,
+    PinStatus,
+    PinVault,
+    format_pin,
+    parse_pin,
+    pin_weakness,
+)
+from xiaomi_thermo_manager.safe_text import clean
 
 Translations = dict[str, str]
 
@@ -31,15 +45,16 @@ BUTTON_GO = "go"
 
 
 class PinMode(Enum):
-    RANDOM_EACH = "random_each"
     SHARED = "shared"
+    RANDOM_EACH = "random_each"
     DISABLE = "disable"
+    FORGET_PAIRING = "forget_pairing"
 
 
 @dataclass(frozen=True)
 class PinChoice:
     mode: PinMode
-    shared_pin: int | None
+    new_shared_pin: int | None  # None with SHARED: keep using the saved shared PIN
 
 
 @dataclass(frozen=True)
@@ -149,8 +164,8 @@ class NamesScreen(ModalScreen[dict[str, str] | None]):
             yield Label(Text(self.title_text, style="bold"))
             for index, row in enumerate(self.rows):
                 with Horizontal(classes="row"):
-                    yield Label(row.label)
-                    yield Input(placeholder=row.label, id=f"name{index}", max_length=MAX_NAME_BYTES)
+                    yield Label(Text(clean(row.label)))
+                    yield Input(placeholder=clean(row.label), id=f"name{index}", max_length=MAX_NAME_BYTES)
             with Horizontal(id="buttons"):
                 yield Button(self.texts["cancel"], id="cancel")
                 yield Button(self.texts["ok"], variant="primary", id=BUTTON_OK)
@@ -165,7 +180,7 @@ class NamesScreen(ModalScreen[dict[str, str] | None]):
             if not name:
                 continue
             if len(name.encode(NAME_ENCODING)) > MAX_NAME_BYTES:
-                self.notify(f"'{name}' > {MAX_NAME_BYTES} bytes", severity="error")
+                self.notify(f"'{clean(name)}' > {MAX_NAME_BYTES} bytes", severity="error", markup=False)
                 return
             names[row.key] = name
         self.dismiss(names)
@@ -203,73 +218,86 @@ class ConfirmScreen(ModalScreen[str | None]):
             self.dismiss(self.query_one("#value", Input).value if self.input_value is not None else "")
 
 
-PIN_STATUS_STYLES = {
-    PinStatus.ENABLED: "bold green",
-    PinStatus.DISABLED: "dim",
-    PinStatus.UNCONFIRMED: "bold yellow",
-    PinStatus.UNKNOWN: "dim",
-}
-
-
-def pin_cell(texts: Translations, mac: str | None) -> Text:
-    status = PinVault().status(mac) if mac else PinStatus.UNKNOWN
-    return Text(texts["pin_" + status.value], style=PIN_STATUS_STYLES[status])
-
-
 class PinScreen(ModalScreen[PinChoice | None]):
+    """Shared PIN (default), random per thermometer, removal, or 'pair again' after removing a system pairing.
+
+    A new shared PIN is typed twice into password fields; trivial PINs are refused. With a saved shared PIN the
+    fields may stay empty to put the saved one on the selected thermometers. `only_shared` is used before
+    flashing, when a shared PIN has to exist first.
+    """
+
     DEFAULT_CSS = (
         MODAL_CSS
         + """
     PinScreen { align: center middle; }
     #box { width: 90; height: auto; border: thick $warning; background: $surface; padding: 1 2; }
-    #pin_row { height: auto; padding-top: 1; }
-    #pin_row Label { width: 26; padding-top: 1; }
+    .pin_row { height: auto; padding-top: 1; }
+    .pin_row Label { width: 26; padding-top: 1; }
+    #hint { padding-top: 1; color: $text-muted; }
     #warning { padding-top: 1; color: $warning; }
     """
     )
 
-    def __init__(self, texts: Translations, who: str) -> None:
+    def __init__(self, texts: Translations, who: str, *, only_shared: bool = False) -> None:
         super().__init__()
-        self.texts, self.who = texts, who
+        self.texts, self.who, self.only_shared = texts, who, only_shared
+        self.has_saved_shared = FleetPin().load() is not None
 
     def compose(self) -> ComposeResult:
         texts = self.texts
+        modes = [(texts["pin_mode_shared"], PinMode.SHARED.value)]
+        if not self.only_shared:
+            modes += [
+                (texts["pin_mode_random"], PinMode.RANDOM_EACH.value),
+                (texts["pin_mode_disable"], PinMode.DISABLE.value),
+                (texts["pin_mode_forget"], PinMode.FORGET_PAIRING.value),
+            ]
+        title = texts["pin_set_first"] if self.only_shared else texts["pin_title"].format(who=self.who)
         with Vertical(id="box"):
-            yield Label(Text(texts["pin_title"].format(who=self.who), style="bold"))
+            yield Label(Text(title, style="bold"))
             yield Label(texts["pin_mode"])
-            yield Select(
-                [
-                    (texts["pin_mode_random"], PinMode.RANDOM_EACH.value),
-                    (texts["pin_mode_shared"], PinMode.SHARED.value),
-                    (texts["pin_mode_disable"], PinMode.DISABLE.value),
-                ],
-                value=PinMode.RANDOM_EACH.value,
-                allow_blank=False,
-                id="mode",
-            )
-            with Horizontal(id="pin_row"):
+            yield Select(modes, value=PinMode.SHARED.value, allow_blank=False, id="mode")
+            with Horizontal(classes="pin_row"):
                 yield Label(texts["pin_input"])
-                yield Input(password=True, max_length=PIN_DIGIT_COUNT, restrict=r"[0-9]*", id="pin", disabled=True)
+                yield Input(password=True, max_length=PIN_DIGIT_COUNT, restrict=r"[0-9]*", id="pin")
+            with Horizontal(classes="pin_row"):
+                yield Label(texts["pin_repeat"])
+                yield Input(password=True, max_length=PIN_DIGIT_COUNT, restrict=r"[0-9]*", id="pin_again")
+            yield Static(texts["pin_keep_saved"] if self.has_saved_shared else texts["pin_rules"], id="hint")
             yield Static(texts["pin_warning"], id="warning")
             with Horizontal(id="buttons"):
                 yield Button(texts["cancel"], id="cancel")
                 yield Button(texts["yes"], variant="warning", id=BUTTON_GO)
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        self.query_one("#pin", Input).disabled = event.value != PinMode.SHARED.value
+        is_shared = event.value == PinMode.SHARED.value
+        for field_id in ("#pin", "#pin_again"):
+            self.query_one(field_id, Input).disabled = not is_shared
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != BUTTON_GO:
             self.dismiss(None)
             return
         mode = PinMode(str(self.query_one("#mode", Select).value))
-        shared_pin = None
-        if mode == PinMode.SHARED:
-            shared_pin = parse_pin(self.query_one("#pin", Input).value)
-            if shared_pin is None or shared_pin == DISABLED_PIN:
-                self.notify(self.texts["pin_invalid"], severity="error")
-                return
-        self.dismiss(PinChoice(mode, shared_pin))
+        if mode != PinMode.SHARED:
+            self.dismiss(PinChoice(mode, None))
+            return
+        first, second = self.query_one("#pin", Input).value, self.query_one("#pin_again", Input).value
+        if not first and not second and self.has_saved_shared:
+            self.dismiss(PinChoice(PinMode.SHARED, None))
+            return
+        pin = parse_pin(first)
+        if pin is None or pin == DISABLED_PIN:
+            self.notify(self.texts["pin_invalid"], severity="error")
+            return
+        weakness = pin_weakness(pin)
+        if weakness is not None:
+            self.notify(self.texts["pin_weak_" + weakness.value], severity="error")
+            return
+        if parse_pin(second) != pin:
+            self.notify(self.texts["pin_mismatch"], severity="error")
+            return
+        self.dismiss(PinChoice(PinMode.SHARED, pin))
 
 
 @dataclass(frozen=True)
@@ -279,7 +307,8 @@ class PinRevealRow:
 
 
 class PinRevealScreen(ModalScreen[None]):
-    """PINs stay masked until the user flips the switch (sessions may be streamed)."""
+    """The shared PIN and per-thermometer PIN states; masked until the user flips the switch (sessions may be
+    streamed or recorded)."""
 
     DEFAULT_CSS = """
     PinRevealScreen { align: center middle; }
@@ -300,6 +329,7 @@ class PinRevealScreen(ModalScreen[None]):
             with Horizontal(id="toggle_row"):
                 yield Label(self.texts["reveal_show"])
                 yield Switch(value=False, id="show")
+            yield Static(id="shared_line", classes="pin_line")
             for index in range(len(self.rows)):
                 yield Static(id=f"line{index}", classes="pin_line")
             with Horizontal(id="buttons"):
@@ -312,10 +342,17 @@ class PinRevealScreen(ModalScreen[None]):
         self.show_pin_lines(is_revealed=event.value)
 
     def show_pin_lines(self, *, is_revealed: bool) -> None:
+        shared = FleetPin().load()
+        shared_line = Text(f"{self.texts['reveal_shared']:{PIN_LINE_NAME_WIDTH}}", style="bold")
+        if shared is None:
+            shared_line.append(self.texts["pin_unknown"], style="dim")
+        else:
+            shared_line.append(format_pin(shared) if is_revealed else MASKED_PIN, style="bold green")
+        self.query_one("#shared_line", Static).update(shared_line)
         vault = PinVault()
         for index, row in enumerate(self.rows):
             stored = vault.load(row.mac) if row.mac else None
-            line = Text(f"{row.name:{PIN_LINE_NAME_WIDTH}}")
+            line = Text(f"{clean(row.name):{PIN_LINE_NAME_WIDTH}}")
             if stored is None or stored.status == PinStatus.DISABLED:
                 line.append(self.texts["pin_disabled"] if stored else self.texts["pin_unknown"], style="dim")
             else:

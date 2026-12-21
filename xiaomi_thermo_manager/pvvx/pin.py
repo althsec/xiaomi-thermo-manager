@@ -3,7 +3,13 @@
 With a PIN set, pvvx accepts commands and firmware updates only over an
 authenticated (LE Secure Connections, passkey) link: the host has to pair once
 and type the PIN. Advertisements (BTHome readings) are not affected.
-Source: pvvx/ATC_MiThermometer src/cmd_parser.c (CMD_ID_PINCODE) and src/app_att.c.
+Source: pvvx/ATC_MiThermometer src/cmd_parser.c (CMD_ID_PINCODE) and src/app_att.c
+(`my_att_init`: with a PIN the command and OTA characteristics need ATT_PERMISSIONS_SECURE_CONN_RDWR).
+
+By default every thermometer gets the same PIN, chosen by the user so it can be remembered and typed into the
+OS pairing dialog (the PIN is never put on the clipboard). It is kept in the keyring so new thermometers get it
+right after flashing. Trivial PINs are refused. One PIN for all is a deliberate trade-off: whoever learns it can
+pair with every thermometer - the random-per-device mode stays available.
 """
 
 from __future__ import annotations
@@ -23,6 +29,14 @@ PIN_DIGIT_COUNT = 6
 DISABLED_PIN = 0
 LOWEST_PIN = 1
 HIGHEST_PIN = 999_999
+
+FLEET_PIN_ENTRY = "fleet"
+# A few PINs that people pick most often and that the pattern checks below do not catch.
+COMMON_PINS = frozenset(
+    {"112233", "111222", "123321", "123654", "147258", "147852", "159357", "159753", "258369", "741852", "789456"}
+)
+REPEATING_PERIODS = (2, 3)
+DIGIT_BASE = 10
 
 COMMAND_SET_PIN = Command.SET_PIN
 PIN_BYTE_ORDER: Final = "little"
@@ -46,6 +60,24 @@ SET_PIN_REPLY_CODES: dict[int, SetPinOutcome] = {
     0x01: SetPinOutcome.SAVED,
     0x03: SetPinOutcome.FLASH_ERROR,
 }
+
+
+class PinWeakness(Enum):
+    DISABLES_PIN = "disables_pin"
+    SAME_DIGITS = "same_digits"
+    SEQUENCE = "sequence"
+    REPEATING = "repeating"
+    COMMON = "common"
+
+
+class WeakPinError(ValueError):
+    def __init__(self, weakness: PinWeakness) -> None:
+        super().__init__(f"PIN too easy to guess ({weakness.value})")
+        self.weakness = weakness
+
+
+class MissingFleetPinError(LookupError):
+    pass
 
 
 class PinStatus(Enum):
@@ -86,6 +118,23 @@ def parse_pin(text: str) -> int | None:
 
 def generate_pin() -> int:
     return LOWEST_PIN + secrets.randbelow(HIGHEST_PIN - LOWEST_PIN + 1)
+
+
+def pin_weakness(pin: int) -> PinWeakness | None:
+    """Why a PIN the user typed is too easy to guess, or None. Cannot catch birthdays - it says so in the UI."""
+    digits = format_pin(pin)
+    steps = {(int(after) - int(before)) % DIGIT_BASE for before, after in zip(digits, digits[1:], strict=False)}
+    if pin == DISABLED_PIN:
+        return PinWeakness.DISABLES_PIN
+    if len(set(digits)) == 1:
+        return PinWeakness.SAME_DIGITS
+    if steps in ({1}, {DIGIT_BASE - 1}):
+        return PinWeakness.SEQUENCE
+    if any(digits == digits[:period] * (PIN_DIGIT_COUNT // period) for period in REPEATING_PERIODS):
+        return PinWeakness.REPEATING
+    if digits in COMMON_PINS:
+        return PinWeakness.COMMON
+    return None
 
 
 def build_set_pin_command(pin: int) -> bytes:
@@ -148,6 +197,32 @@ class PinVault:
         stored = self.load(mac)
         if stored:
             self.save(mac, StoredPin(pin=stored.previous_pin, previous_pin=stored.previous_pin, is_confirmed=True))
+
+
+class FleetPin:
+    """The one PIN shared by all thermometers, in the keyring next to the per-device entries."""
+
+    def __init__(self, service: str = PIN_KEYRING_SERVICE) -> None:
+        self.service = service
+
+    def load(self) -> int | None:
+        raw = read_secret(self.service, FLEET_PIN_ENTRY)
+        return int(json.loads(raw)["pin"]) if raw else None
+
+    def require(self) -> int:
+        pin = self.load()
+        if pin is None:
+            raise MissingFleetPinError(
+                "no shared PIN yet - set it first (app: p; command line, typed by you in Terminal: "
+                "./thermo pin --new-shared)"
+            )
+        return pin
+
+    def save(self, pin: int) -> None:
+        weakness = pin_weakness(pin)
+        if weakness is not None:
+            raise WeakPinError(weakness)
+        write_secret(self.service, FLEET_PIN_ENTRY, json.dumps({"pin": pin}))
 
 
 async def change_pin(send_command: CommandSender, vault: PinVault, mac: str, new_pin: int) -> SetPinOutcome:

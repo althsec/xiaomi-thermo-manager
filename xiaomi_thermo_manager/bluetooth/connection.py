@@ -7,6 +7,7 @@ from bleak import BleakClient, BleakScanner
 
 from xiaomi_thermo_manager.activity_log import log
 from xiaomi_thermo_manager.bluetooth.scanning import seen_devices
+from xiaomi_thermo_manager.safe_text import error_text
 
 DEFAULT_CONNECT_ATTEMPTS = 4
 DISCOVERY_TIMEOUT_SECONDS = 30.0
@@ -31,9 +32,9 @@ async def connect(address: str, attempts: int = DEFAULT_CONNECT_ATTEMPTS) -> Ble
             return client
         except Exception as error:
             last_error = error
-            log(f"  connect attempt {attempt + 1} failed: {error}")
+            log(f"  connect attempt {attempt + 1} failed: {error_text(error)}")
             await asyncio.sleep(PAUSE_BETWEEN_ATTEMPTS_SECONDS)
-    raise RuntimeError(f"cannot connect to {address}: {last_error}")
+    raise RuntimeError(f"cannot connect to {address}: {error_text(last_error) if last_error else '?'}")
 
 
 async def disconnect_quietly(client: BleakClient) -> None:

@@ -4,6 +4,8 @@ secrets/
 devices.jsonl
 __pycache__/
 my_devices.json
+pairing.json
 firmware/*.bin
+firmware/*.download
 .DS_Store
 ui.json

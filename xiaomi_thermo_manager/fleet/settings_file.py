@@ -7,6 +7,7 @@ from dataclasses import fields
 from typing import cast
 
 from xiaomi_thermo_manager.paths import SETTINGS_FILE
+from xiaomi_thermo_manager.private_files import read_text, write_private_text
 from xiaomi_thermo_manager.pvvx.config import DesiredSettings
 
 PER_DEVICE_KEY = "per_device"
@@ -19,11 +20,11 @@ SettingsDocument = dict[str, object]
 def load_settings_document() -> SettingsDocument:
     if not SETTINGS_FILE.exists():
         return {}
-    return cast(SettingsDocument, json.loads(SETTINGS_FILE.read_text()))
+    return cast(SettingsDocument, json.loads(read_text(SETTINGS_FILE)))
 
 
 def save_settings_document(document: SettingsDocument) -> None:
-    SETTINGS_FILE.write_text(json.dumps(document, indent=JSON_INDENT, ensure_ascii=False) + "\n")
+    write_private_text(SETTINGS_FILE, json.dumps(document, indent=JSON_INDENT, ensure_ascii=False) + "\n")
 
 
 def per_device_overrides(document: SettingsDocument) -> dict[str, dict[str, object]]:

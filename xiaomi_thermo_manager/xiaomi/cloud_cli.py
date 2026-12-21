@@ -37,8 +37,12 @@ def run_cloud_action(action: CloudAction, *, show_secrets: bool) -> None:
             print("Logged in, session stored in the keyring.")
         case CloudAction.LOGOUT:
             XiaomiCloud.logout()
-            print("logged out")
+            print("Logged out on this computer. Xiaomi cannot revoke the session remotely - if it may have leaked,")
+            print("change the Xiaomi account password (that ends every session).")
         case CloudAction.DEVICES:
+            if show_secrets and not sys.stdout.isatty():
+                # ./thermo, pipes and AI agents capture the output into files: tokens never go there.
+                raise SystemExit("--secrets prints tokens and bindkeys only straight to an interactive terminal")
             print_devices(XiaomiCloud().ble_devices(), show_secrets=show_secrets)
 
 
